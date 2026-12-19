@@ -1,0 +1,80 @@
+{
+  "release": {
+    "id": "example-3.7",
+    "name": "Example Product 3.7",
+    "product": "Example Product",
+    "status": "active"
+  },
+
+  "milestones": [
+    {"name": "feature-freeze", "target": "2027-01-20", "kind": "working-target"},
+    {"name": "code-freeze", "target": null, "kind": "working-target"},
+    {"name": "ga", "target": "2027-02-17", "kind": "committed"}
+  ],
+
+  "jira": {
+    "baseUrl": "https://example.atlassian.net",
+
+    "seeds": [
+      {
+        "id": "release-scope",
+        "jql": "project = RHOAIENG AND fixVersion = \"Example Product 3.7\"",
+        "role": "direct"
+      },
+      {
+        "id": "platform-dependencies",
+        "jql": "project = PLATFORM AND labels = example-3.7-dependency",
+        "role": "dependency"
+      }
+    ],
+
+    "fields": {"estimate": "customfield_12310243"},
+
+    "statusOverrides": {"Release Pending": "done"}
+  },
+
+  "github": {
+    "organizations": ["example-org"],
+    "repositories": [
+      "example-org/gateway",
+      "example-org/gateway-operator",
+      "example-org/docs"
+    ]
+  },
+
+  "commitment": {
+    "default": "unknown",
+    "fixVersionImplies": null,
+    "labels": {
+      "committed-3.7": "committed",
+      "stretch-3.7": "stretch",
+      "deferred-3.8": "deferred"
+    }
+  },
+
+  "ownership": {
+    "releaseOwner": "release-lead@example.com",
+    "teams": {
+      "gateway-core": ["alice@example.com", "bob@example.com"],
+      "gateway-platform": ["carol@example.com"]
+    },
+    "items": {}
+  },
+
+  "mappings": [
+    {
+      "jira": "RHOAIENG-1234",
+      "github": "example-org/gateway#412",
+      "approvedBy": "release-lead@example.com",
+      "note": "No remote link exists in Jira; asserted during 3.7 planning."
+    }
+  ],
+
+  "traversal": {
+    "maxDepth": 4,
+    "maxChildrenPerNode": 200,
+    "maxNodes": 5000
+  },
+
+  "reporting": {"stalenessHours": 36}
+}
