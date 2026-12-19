@@ -937,3 +937,79 @@ Held, not decided: the 12-read budget. Enforcement makes it binding by
 construction at this scale, so the question is real — but `budget-spent` is
 now a reported condition, and the next large run will say whether 12 was the
 constraint instead of anyone guessing.
+
+---
+
+# 2026-12-19 — Engineering Delivery Intelligence: constraint decisions
+
+Recorded because `CLAUDE.md` requires that the hard constraints not be relaxed "without
+an explicit decision recorded in `docs/poc-plan.md`". Full reasoning and the approved
+answers are in `docs/planning/open-questions-and-decisions.md`; this is the binding
+summary.
+
+A separate `edi/` package is being added alongside the skill to roll delivery state up
+across a whole release. The skill itself is **not** being rewritten, refactored or
+modified, and its regression suite is a gate on every change.
+
+**None of the six hard constraints is relaxed.** One convention is changed, and two are
+tightened.
+
+### Changed — "nothing in `scripts/` can reach Jira"
+
+That sentence sits under *Scripts and tests*, not under *Hard constraints*. It remains
+true of `scripts/`. `edi/` adds a read-only Jira REST client because a scheduled
+collection has no MCP session, and the platform must not require Claude Code to operate.
+
+Containment: the client issues `GET` only and exposes no mutating verb; credentials come
+from the environment or a referenced secret file and never from the repository; the
+transport is substitutable so no test touches the network. `jgr/` keeps its
+no-credential, no-dependency property.
+
+*Risk accepted:* a Jira credential now exists on the machine where collection runs. This
+is a real change in posture, not a formality.
+
+### Tightened — constraint 2 does not extend to `edi/`
+
+The one permitted Jira write — a comment on a named issue after explicit approval of the
+draft — belongs to the **skill**. `edi/` does not import that path, does not wrap it, and
+offers no flag that reaches it. EDI has no Jira write path at all.
+
+### Tightened — constraints 1 and 4 are enforced in code, not by credential scope
+
+An earlier draft proposed delegating "no issue creation" and "GitHub read-only" to a
+least-privilege service account. Rejected: development will often run under an existing
+personal token or the already-authenticated `gh` CLI, and neither is known to be
+permission-restricted. EDI enforces read-only itself — the Jira client has no write
+method, and the GitHub adapter validates each subcommand against a read allow-list before
+invoking `gh`. Least-privilege credentials remain desirable and are additional, not
+substitutive. The documentation states that application behaviour and credential
+permission are different guarantees.
+
+### Unchanged — constraint 3, no guessed mappings
+
+Reaffirmed and widened. No fuzzy title matching exists anywhere in `edi/`, and an
+`upstream_mapping` edge with `explicit = 0` cannot be written.
+
+What *did* change is the consequence of a missing mapping. The assessment had assumed
+execution detail lived upstream, so an unlinked epic was effectively invisible. Verified
+false: 123 Jira child issues exist under the twelve 3.7 epics, 36 of them Done, and ten
+of the twelve epics show movement in Jira. A missing GitHub link therefore means *the
+upstream dimension is unassessable for this epic* — not that the epic is unobservable,
+and not that it is deficient. Six tracking models are recorded per item, `unknown`
+included.
+
+### Unchanged — constraint 5, writes confined to `$JGR_HOME`
+
+Now also holding `delivery.db`. Append-only discipline is preserved: observations are new
+rows, never in-place updates, and several collection runs a day are ordinary. Everything
+under `$JGR_HOME` is internal and uncommitted; committed fixtures are synthetic.
+
+### Unchanged — constraint 6, no forecasting
+
+Not amended. Forecasting is an optional Phase 4 and the constraint is revisited only if
+that phase is authorized.
+
+### Authorization state
+
+Phase 0 only. Task list and acceptance criteria in
+`docs/planning/phase-0-tasks.md`. Phase 1 requires explicit approval.

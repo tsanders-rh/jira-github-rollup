@@ -4,15 +4,21 @@ Conventions for working in this repository.
 
 ## What this repo is
 
-A single Claude Code skill, `jira-github-rollup`: instructions in `SKILL.md` and
-`references/`, the Python that does the deterministic half in
-`.claude/skills/jira-github-rollup/scripts/`, tests in `tests/`, and
-illustrative `examples/`. There is no build and nothing to install.
+Two deliverables that share a repository, a test suite and a disk layout, and
+nothing else:
 
-The deliverable is still mostly prose that an agent follows correctly, so the
-editing bar is different from a normal repo: **ambiguity in these files is a
-bug.** A sentence that an agent can read two ways will eventually be read the
-wrong way, against someone's real Jira issue.
+| | |
+| --- | --- |
+| The skill `jira-github-rollup` | Instructions in `SKILL.md` and `references/`, the deterministic half in `.claude/skills/jira-github-rollup/scripts/`. An agent runs it. |
+| The `edi/` package | Engineering delivery intelligence: a plain CLI over the same two systems. **No agent, no model, no inference.** |
+
+Tests for both are in `tests/`, illustrative fixtures in `examples/`. There is
+no build and nothing to install.
+
+The skill is mostly prose that an agent follows correctly, so the editing bar
+there is different from a normal repo: **ambiguity in these files is a bug.** A
+sentence that an agent can read two ways will eventually be read the wrong way,
+against someone's real Jira issue.
 
 ## The split between prose and code
 
@@ -85,6 +91,55 @@ Everything else is read on demand:
 - Shortening the instructions is worth doing. Deleting a safeguard to do it is
   not — move it to a reference instead.
 
+## The `edi/` package
+
+`edi` is a command line, not a skill: `edi validate | collect | report | runs`.
+It reads Jira over REST and GitHub over `gh`, writes a SQLite database and four
+report formats, and asks no model anything. Its own constraints:
+
+1. **Read-only against both systems, enforced in EDI's own code.** The Jira
+   client refuses any verb but `GET`; every `gh` invocation is checked against
+   an allow-list before the subprocess starts. The credential's permissions are
+   a separate guarantee and EDI assumes nothing about them.
+2. **Nothing in `edi/` may reach the skill's Jira-comment path.** That workflow
+   was approved separately, for the skill, with a human approving each draft.
+3. **Unobservable is never absent and never zero.** A refused read is
+   `unknown`; a ratio with no observable denominator is `unknown`; a failed
+   collection never resolves a finding or retires scope.
+4. **A mapping is never inferred.** No title matching, no similarity, no
+   `difflib` — a test enforces the ban by scanning the package. A Jira→GitHub
+   link comes from a remote link or from a `mappings[]` entry with an
+   `approvedBy`, and nothing else.
+5. **An epic with no GitHub link is not deficient** if its implementation is
+   visibly tracked in Jira. That is an unassessable dimension, reported as
+   such; a gap is no link *and* no observable execution anywhere.
+6. **Three sections, no score.** Observable progress, delivery risk and data
+   confidence stay separate. Do not add a composite health number or a
+   traffic light that collapses them.
+7. **Everything written stays under `$EDI_HOME`** (default
+   `~/.jira-github-rollup/edi`), `0700` directories and `0600` files. Runs are
+   append-only across collections; re-committing a run id replaces that run's
+   rows and leaves every other run alone.
+
+Where things go:
+
+| Module | What |
+| --- | --- |
+| `edi/config.py` | Load and validate a release config; every problem reported at once, with a JSON path |
+| `edi/sources/` | The two read-only adapters, and the only places a network call happens |
+| `edi/traverse.py` | The walk, its ceilings, and the gap it records for everything it could not read |
+| `edi/relate.py` | Relationships and `derive_tracking_model` — the "where is this actually tracked" judgement |
+| `edi/collect.py` | One run, normalized into the vocabulary in `edi/model.py` |
+| `edi/store/` | Schema, migrations, and the one-transaction write |
+| `edi/report/` | `tally` counts once, `findings` detects, `render` renders four ways, `assemble` cross-checks |
+
+`tally` is the only place that counts. Every renderer reads the same structure
+and `render.cross_check` proves they agree before anything is written; a
+renderer that does arithmetic of its own is the bug that check exists for.
+
+Operational detail — paths, exit codes, credentials, scheduling — lives in
+`docs/edi-operations.md`, not here and not in a module docstring.
+
 ## Scripts and tests
 
 Python 3.9+, standard library only. No new dependency and no new credential:
@@ -95,13 +150,18 @@ is MCP-only, so the model passes its fields in as structured input.
   prints a full body, timeline or CI log to stdout has defeated the point;
   `excerpt` is the only deliberate read, and it always reports its own
   truncation.
-- Add a test for any behaviour change. `tests/fakegh.py` stands in for `gh` via
-  `GH_BIN`, driven by a JSON world file, so command construction and exit codes
-  are exercised with only the network faked.
+- Add a test for any behaviour change. Three fakes, all driven by a synthetic
+  world dict and none of them touching a network: `tests/fakegh.py` stands in
+  for the `gh` binary via `GH_BIN`, `tests/fakejira.py` is a transport callable
+  for `JiraClient`, and `RecordingGh` in `tests/test_edi_sources.py` stands in
+  for `gh` at the method level.
+- Every committed fixture is invented. No real key, title, org or person
+  reaches a test file.
 
 ```bash
 python3 -m unittest discover -s tests
 python3 tests/measure_run.py      # LLM-facing input size, full run vs incremental
+python3 tests/make_edi_sample.py  # regenerate examples/edi-sample-report.md
 ```
 
 Report sizes in whatever unit was actually measured. Do not convert bytes to
@@ -116,6 +176,8 @@ tokens by dividing, and do not state a cost saving without measuring one.
 - Do not paste real issue titles, real PR links, or anything from a private repo.
 - Keep them consistent with each other — `sample-rollup.md` should look like what
   the skill would actually produce from `jira-link-section.md`.
+- `edi-sample-report.md` is generated, not written. Change the generator and
+  re-run it; do not edit the output by hand.
 
 ## Commits
 
