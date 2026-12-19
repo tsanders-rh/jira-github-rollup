@@ -19,6 +19,31 @@ scratch/
 *.local.md
 rollups/
 
+# Engineering delivery intelligence — local state.
+# Databases hold issue titles, owners and release scope; reports are internal
+# management artifacts; the cache holds raw API payloads. All three live under
+# $EDI_HOME (default ~/.jira-github-rollup/edi) and so are already outside the
+# repository — these patterns catch the case where someone points --db or
+# --out at the working tree.
+*.db
+*.db-wal
+*.db-shm
+reports/
+# Real release configurations name internal projects, repositories and people.
+# `config/releases/example-*.json` is the committed synthetic one.
+config/releases/*.json
+!config/releases/example-*.json
+
+# The EDI assessment documents quote a real release's issue inventory — Jira
+# keys and private-repo issue numbers from the release they were written
+# against. They are kept on disk and out of git for that reason. The two
+# documents that carry no inventory are tracked.
+docs/planning/current-state-assessment.md
+docs/planning/gap-analysis.md
+docs/planning/implementation-roadmap.md
+docs/planning/open-questions-and-decisions.md
+docs/planning/proposed-architecture.md
+
 # Environment
 .env
 .env.*
