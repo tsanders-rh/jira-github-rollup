@@ -127,11 +127,362 @@ clean one read the same.
 The report has three sections and no score:
 
 1. **Observable progress** — what the data shows, with `unknown` as its own column.
-2. **Delivery risk** — in Phase 0, a statement that risk was not assessed.
+2. **Delivery risk** — the findings a rule produced, and every rule that could not
+   produce one.
 3. **Data confidence** — freshness against the configured threshold, estimate coverage,
    gaps by reason, and findings typed `planning-gap` or `data-quality`.
 
-## 5. Where things are on disk
+### Where to look first
+
+Above the three sections, outside all of them, is a short ranked list of individual
+findings. It is a view and nothing else: every entry already appears in section 2 or
+section 3, nothing on it is stored, and it introduces no finding of its own. There is no
+release health number, no traffic light and no total — a rank is a position in a list of
+specific problems, which a reader can disagree with by reading the next one down.
+
+Each entry carries a tag, because the question a director has about such a list is which
+entries need *them*:
+
+| Tag | What it means | Where it comes from |
+| --- | --- | --- |
+| `decision` | A choice nobody else can make | The rule's `attention` field |
+| `task` | Work a team already owns | The same field; this is the default when a rule omits it |
+
+The tag is a property of the question the rule asks, never guessed from the wording of a
+title, and it is read from the *current* rule set when the report is built — retagging a
+rule retags its open findings. A misspelled `attention` is refused at load with its JSON
+path. A finding whose rule has since been deleted is tagged `decision`: nobody can say
+which team owns a check that no longer exists.
+
+The order is severity weighted, multiplied by a *band* of how long the finding has been
+open:
+
+| Severity | Weight | | Open for | Factor |
+| --- | --- | --- | --- | --- |
+| critical | 16 | | 28 days or more | ×4 |
+| high | 8 | | 14 days or more | ×3 |
+| medium | 4 | | 7 days or more | ×2 |
+| low | 2 | | less than 7 days | ×1 |
+| info | 1 | | duration unknown | ×1 |
+
+Bands rather than days, deliberately. The difference between 30 days and 31 is nothing;
+the difference between three days and three weeks is the whole point. Because each
+severity step doubles and the widest band is ×4, age can lift a finding past the severity
+below it but never past two — the oldest possible medium ties with a critical detected
+this morning, and the tie goes to the critical. Both inputs are on every entry, so a
+position can be reconstructed rather than taken on trust.
+
+Two more rules:
+
+- **A finding this run could not re-check is listed, and does not escalate.** Its factor
+  is pinned to ×1 however long it has been parked, and it loses a tie to a live finding.
+  A problem nobody can see is not getting more urgent by the day — it is getting staler,
+  which is a data-confidence fact and is reported as one. Without the pin, findings about
+  items that left the release, which can never resolve, would slowly take over the top.
+- **An acknowledged finding is not listed, and the section says how many were not.**
+  Somebody has already looked. Acknowledging does not close it, and it stays in the risk
+  table.
+
+`reporting.focusAreas` sets how many are named; the default is five. It is a limit, not a
+threshold — `0` lists nothing and the section still states how many findings were ranked.
+Three different nothings get three different sentences: nothing listed because the config
+asked for none, everything open already acknowledged, and nothing open at all.
+
+### Comparing against a baseline
+
+Observable progress ends with **What changed**, a typed comparison against an earlier
+run. `--baseline` chooses which one; without it the release config decides, and without
+that it is the previous run.
+
+| `--baseline` | The run it resolves to |
+| --- | --- |
+| `previous` | The one immediately before this run. Two collections in a morning compare against each other. |
+| `yesterday` | The last run before midnight UTC on this run's own day, so an extra collection today does not become the baseline. |
+| `first` | The oldest stored run for the release. |
+| `<n>-days` | The last run at or before `n` days back. |
+| `YYYY-MM-DD` | The last run on or before that day. |
+| `run-…` | That exact run, if it belongs to this release. |
+
+```bash
+python3 -m edi report --config config/releases/my-release.json --baseline yesterday
+python3 -m edi report --config config/releases/my-release.json --baseline 7-days
+```
+
+Two answers are not the same and the report keeps them apart. **No baseline** means only
+one collection is stored; the section says so rather than presenting the whole release as
+new, which is the single most misleading thing a first report could do. **Unavailable**
+means history exists but does not reach back as far as the request, and names how far it
+does reach — that one is a reason to collect more often.
+
+Four things the comparison will not do, whatever the data looks like:
+
+- An item that disappeared from a **partial** run is *not assessed*, never `removed`. Not
+  looking is not finding nothing.
+- An item that stopped being readable is `access-lost`, never `removed`. That is a
+  data-confidence fact, not a scope fact.
+- A `removed` item carries the last state that was observed, labelled as such. Scope
+  leaving a release is never reported as work finishing.
+- The first collection is never a list of additions.
+
+Materiality is configuration, not judgement. Every change is counted; the ones the config
+calls material are the ones eligible to drive a notification:
+
+```json
+"changeDetection": {
+  "baseline": "previous",
+  "materiality": {
+    "kinds": ["added", "removed", "access-lost", "reopened", "status-changed"],
+    "commitments": ["committed"]
+  }
+}
+```
+
+Omitting a dimension is not the same as setting it empty: omitted means the default (for
+`kinds`, everything that changes what is in the release or whether it is done — a retitle
+is a real change and is not a reason to wake anybody), empty means nothing qualifies.
+
+### Dependencies and blockers
+
+Delivery risk ends with **What is blocked**: what the release is waiting on, where the
+claim came from, and how much that source is worth. Teams state a blockage three ways,
+and the report never lets the cheapest one look like the most deliberate one.
+
+| Source | What a human actually did | Reported as | Confidence |
+| --- | --- | --- | --- |
+| `jira-issue-link` | Chose the link type "is blocked by" | *declared blocked by* | high |
+| `github-body-reference` | Wrote `blocked by org/repo#12` in a body | *mentioned as blocked by* | medium |
+| `jira-text` | Wrote "blocked on PLATFORM-900" in a description | *mentioned as blocked by* | low |
+
+Confidence is derived from the source every time it is printed, not stored and not
+configurable. The shipped `blocked-work-item` rule maps the same three sources to three
+severities, so a blockage somebody declared is `high` and one scraped out of a sentence
+is `low`.
+
+Each blockage is `live`, `cleared` or `unknown`:
+
+| State | When |
+| --- | --- |
+| `live` | The thing being waited on was read and is not done. |
+| `cleared` | The thing being waited on was read and is `done`. |
+| `unknown` | Its target resolved to nothing this run collected, or to an item that could not be read. |
+
+**Only `done` clears a blockage.** An item closed as *not planned* does not: the thing
+being waited on is now never arriving, which is worse than waiting, and counting it as
+cleared would turn somebody else's descoping into this release's progress. An item whose
+every standing blocker is `unknown` is reported as *may be blocked by N item(s) this run
+could not read* — not as waiting on unfinished work, because nobody looked.
+
+Three refusals, the same ones `edi/depend.py` is built around:
+
+- **Nothing is inferred from a title.** A reference is an issue key or GitHub's
+  `org/repo#n` syntax, or there is no dependency. No similarity scoring, ever.
+- **A target that resolves to nothing is kept.** "Blocked by PLATFORM-900" against an
+  issue this collection never read is an unresolved target, counted and listed, not a
+  dependency that quietly disappeared.
+- **Prose is matched for syntax and nothing else.** Descriptions and bodies are external
+  input; they are scanned with two regexes and never followed as instructions.
+
+One finding per blocked item rather than per blockage — three blockers on one epic is one
+thing to deal with, and three findings would outrank a worse problem by arithmetic. The
+per-item CSV carries a `blocked_by` column with the references that are still in the way,
+semicolon-separated; it is populated for contributing work as well as direct scope, where
+the Markdown and HTML lists name direct scope only.
+
+### Rules, and the ones that could not run
+
+Delivery risk, planning gaps and data-quality problems all come from one rule set. Twelve
+rules ship with the package; a release config lays its own entries over them.
+
+| Rule | Section it feeds |
+| --- | --- |
+| `upstream-milestone-after-release` | Delivery risk |
+| `committed-scope-changed` | Delivery risk |
+| `blocked-work-item` | Delivery risk |
+| `stale-open-item` | Delivery risk |
+| `merged-upstream-work` | Delivery risk |
+| `committed-without-observable-execution` | Data confidence (planning gap) |
+| `committed-item-unassigned` | Data confidence (planning gap) |
+| `committed-item-without-estimate` | Data confidence (planning gap) |
+| `contradictory-status` | Data confidence (data quality) |
+| `unreadable-items` | Data confidence (data quality) |
+| `collection-gaps` | Data confidence (data quality) |
+| `undetermined-tracking-model` | Data confidence (data quality) |
+
+**Every rule is listed in the report, including the ones that produced nothing.** A rule
+has one of four statuses, and three of them mean no finding was possible:
+
+| Status | What it means |
+| --- | --- |
+| `evaluated` | It ran against data it could read. No finding is a real "nothing found". |
+| `unobservable` | The data it needs was not collected or could not be read. |
+| `insufficient-history` | It needs more collections than are stored, and says how many. |
+| `disabled` | Switched off in the release config. |
+
+On a fresh database several rules are honestly in the last two states. `stale-open-item`
+needs two collections inside its window; `committed-scope-changed` needs a baseline; and
+`merged-upstream-work` reports `unobservable` on *every* run of this build, because pull
+requests are not collected yet and a zero would be an artefact of the collector rather
+than an observation about the release.
+
+Overriding is one mechanism, addressed by `id`:
+
+```json
+"rules": [
+  {"id": "stale-open-item", "predicate": {"params": {"days": 21}}},
+  {"id": "collection-gaps", "enabled": false},
+  {"id": "committed-item-unassigned", "severity": "high"}
+]
+```
+
+- Named keys replace; `predicate.params` merges key by key, so retuning one parameter
+  leaves the others alone.
+- `"enabled": false` keeps the rule in the set, in the report, marked disabled. A
+  suppressed check is visibly a choice rather than an absence of the problem.
+- An unknown `id` defines a new rule and must be complete. It is validated when the
+  config loads, so a bad rule fails at `edi validate` rather than at report time.
+
+Two things are refused at load, with the problem's JSON path:
+
+- **A predicate this build does not implement.** A rule that can never fire is worse than
+  no rule, because the reader believes the check is running. Adding a new *kind* of
+  question is a code change — a predicate and its test — not a configuration change.
+- **A rule naming something this platform does not measure.** Capacity, utilization,
+  velocity, throughput per person, lines of code, commit counts, productivity, individual
+  performance, burndown, forecasts and projected dates, scanned across the whole rule
+  document and quoted back with the reason.
+
+The report stamps a `rules.version` — a hash of the whole effective set, disabled rules
+included — so two reports that checked different things cannot look alike.
+
+### Findings across runs
+
+A rule answers "is this true now". The lifecycle answers "is it the same problem as
+yesterday, how long has it been there, and did it go away or did we merely stop being
+able to see it". The same problem detected on Monday and on Friday is **one** finding
+with a duration, not two findings that look like it got worse: identity is
+`sha256(rule_id + subject_id + variant)`, and the wording is not in it, so rephrasing a
+rule cannot open a second finding or close the first.
+
+| State | What it means |
+| --- | --- |
+| `open` | Detected, and nobody has said otherwise. |
+| `acknowledged` | Accepted by a human. Re-detection does not revert it. No command sets this yet. |
+| `reopened` | Resolved earlier and detected again. Same finding id; the duration restarts. |
+| `resolved` | This run looked and did not find it. |
+| `unobservable` | This run did **not** look. The finding keeps its duration and stays on the books. |
+
+**A finding is resolved only when the run was entitled to conclude it.** Three conditions,
+all three required:
+
+1. The collection was `complete`. A `failed` or `partial` run resolves nothing at all.
+2. The rule that produced the finding was `evaluated` this run. Switching a rule off
+   parks its findings; it does not close them.
+3. If the finding names a subject, that subject was readable this run. An epic that went
+   `forbidden` overnight has not been fixed.
+
+Anything less is `unobservable`, and the reason is stored on the run's observation and
+printed in the report, so a parked finding is distinguishable from a live one. Two
+consequences that look like bugs from the outside and are not:
+
+- **An item removed from the release never resolves its findings.** It stops being
+  readable, so condition 3 fails and the finding parks. Scope leaving a release is not a
+  problem being fixed — the same refusal `edi/compare.py` makes about `removed`.
+- **Retuning a rule restarts its findings' durations.** The finding id and its history
+  survive, because it is the same subject and the same question, but "open for 40 days"
+  would otherwise be a claim about a rule that did not exist for 39 of them.
+
+`edi collect` advances the lifecycle exactly once, after the run is stored, and prints
+what it did:
+
+```
+  findings        9 tracked — 3 opened, 6 persisting, 0 unobservable
+```
+
+`edi report` only reads it. Rendering the same run twice cannot age a finding or close
+one, and rendering an *older* run shows that run's durations rather than today's. A
+report whose run never went through `edi collect` says so where the durations would be,
+rather than printing `0d`.
+
+## 5. Brief
+
+```bash
+python3 -m edi brief --config config/releases/my-release.json
+python3 -m edi brief --config config/releases/my-release.json --stdout markdown
+```
+
+The same stored run as `report`, short enough to read standing up. It takes the same
+`--run-id`, `--baseline`, `--format` and `--out` options, writes
+`<run-id>-briefing.{md,html,json,csv}` beside the report rather than over it, and exits on
+the collection's completeness the way `report` does — a briefing from a partial run is
+worth reading, and a scheduled job still needs to know.
+
+A briefing is a **projection of the report**, not a second look at the data. Every number
+in it is read out of the structure `tally` produced; nothing in it counts, thresholds or
+infers, which is why it is complete and useful with no assessor configured. The two
+artifacts cannot disagree about a number because only one of them has any arithmetic in
+it.
+
+Six sections, in one order, never merged and never scored:
+
+| # | Section | What it answers |
+| --- | --- | --- |
+| 1 | What the data shows | Observable progress, direct scope kept apart from contributing work |
+| 2 | What changed | The typed comparison against the baseline |
+| 3 | What is at risk | Delivery-risk findings, and how many rules could run |
+| 4 | What is blocked | Dependencies, with the provenance each rests on |
+| 5 | Where to look first | The ranked findings, as in the report |
+| 6 | How much of this to believe | Freshness, gaps, finding durations, rules that produced no answer |
+
+A section always carries a note, and then either lines or one sentence saying why it has
+none. A section with neither is a build error rather than a heading with nothing under it:
+a blank section reads as good news.
+
+**The summary has a word budget.** `In brief` carries up to six claims — the collection
+caveat when the run was not complete, then progress, change, risk, blockers and focus —
+and stops when the next claim would take it past 120 words. It never truncates a claim: a
+claim is a whole statement with a number in it, and half of one is worse than a pointer.
+What was dropped is named by key, in the note and in every format.
+
+**Every claim names its source**, a path into the report structure such as
+`tally.blockers` or `rules.counts`, and the claim reads its numbers through that path. A
+claim whose source is not in the report fails the build with the path in the message,
+rather than reaching the page as a sentence nothing backs.
+
+The day nothing moved still gets a briefing, and says so in both the summary and section
+2 — an absent briefing and a quiet one read the same, and only one of them means the
+collection ran. A first run says *nothing is compared*, which is a different statement
+from *nothing changed*.
+
+`examples/edi-sample-briefing.md` is one, generated from the same synthetic run as
+`examples/edi-sample-report.md`.
+
+### The JSON and CSV exports
+
+JSON is the briefing structure verbatim: `release`, `collection`, `summary`
+(`budgetWords`, `words`, `claims[]` with `key`/`source`/`text`, `omitted[]`, `note`),
+`sections[]` (`key`, `title`, `note`, `lines[]` with `text`/`subject`/`url`, `empty`) and
+`generatedAt`.
+
+CSV is one row per line of prose, in render order, with the run repeated on every row for
+the same reason the report's CSV repeats it — the export is the artifact most likely to
+be mailed on, and a preamble is the first thing a parser drops.
+
+| Column | What |
+| --- | --- |
+| `run_id`, `collected_at`, `completeness` | The run, on every row |
+| `section` | `summary` or one of the six section keys |
+| `kind` | `claim`, `note`, `line`, or `empty` for the sentence a section prints instead of lines |
+| `subject` | The item a line is about, or the claim's key; blank when there is no single subject |
+| `url` | The item's link, where there is one |
+| `text` | The sentence, identical to the one in the Markdown and HTML |
+
+All four formats are rendered on every invocation whatever `--format` asked for, and
+`briefing.cross_check` proves they agree before anything is written: the section order,
+the word count against the budget, every claim and every line present verbatim in both
+prose formats, the JSON equal to the structure the others came from, and one CSV row per
+line in the same order. A disagreement fails the command; it is not a warning.
+
+## 6. Where things are on disk
 
 Everything is under `$EDI_HOME`, which defaults to `$JGR_HOME/edi` and so to
 `~/.jira-github-rollup/edi`. Directories are `0700` and files `0600`.
@@ -139,7 +490,7 @@ Everything is under `$EDI_HOME`, which defaults to `$JGR_HOME/edi` and so to
 ```
 ~/.jira-github-rollup/edi/releases/<release-id>/
     delivery.db        the observation history — append-only across runs
-    reports/           one set of four files per run id
+    reports/           one set of four files per run id, plus the briefing
     cache/             raw API payloads; disposable, overwritten freely
 ```
 
@@ -150,7 +501,7 @@ safe. Deleting `delivery.db` destroys the comparison baseline.
 
 ---
 
-## 6. Scheduling a run on macOS
+## 7. Scheduling a run on macOS
 
 **No scheduled job is installed by this repository, and installing one needs explicit
 approval.** What follows is the instructions for doing it, not a thing that has been done.

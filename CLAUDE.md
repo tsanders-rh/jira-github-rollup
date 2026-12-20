@@ -93,9 +93,9 @@ Everything else is read on demand:
 
 ## The `edi/` package
 
-`edi` is a command line, not a skill: `edi validate | collect | report | runs`.
-It reads Jira over REST and GitHub over `gh`, writes a SQLite database and four
-report formats, and asks no model anything. Its own constraints:
+`edi` is a command line, not a skill: `edi validate | collect | report | brief
+| runs`. It reads Jira over REST and GitHub over `gh`, writes a SQLite database
+and four report formats, and asks no model anything. Its own constraints:
 
 1. **Read-only against both systems, enforced in EDI's own code.** The Jira
    client refuses any verb but `GET`; every `gh` invocation is checked against
@@ -129,13 +129,41 @@ Where things go:
 | `edi/sources/` | The two read-only adapters, and the only places a network call happens |
 | `edi/traverse.py` | The walk, its ceilings, and the gap it records for everything it could not read |
 | `edi/relate.py` | Relationships and `derive_tracking_model` — the "where is this actually tracked" judgement |
+| `edi/depend.py` | What is blocked, on what, and how much the evidence supports it — the three-source confidence ladder, and the refusal to infer one |
 | `edi/collect.py` | One run, normalized into the vocabulary in `edi/model.py` |
 | `edi/store/` | Schema, migrations, and the one-transaction write |
-| `edi/report/` | `tally` counts once, `findings` detects, `render` renders four ways, `assemble` cross-checks |
+| `edi/compare.py` | Baseline selection and typed change detection — and the four things it refuses to call a change |
+| `edi/rules/` | `predicates` is the registry of questions this build can ask, `catalog` is the schema and the two load-time refusals, `engine` runs a set and reports every rule's status, `default_rules.json` is the shipped set |
+| `edi/assess.py` | One evaluation of one run, shared by `collect` and `report` so the two cannot disagree about what it showed |
+| `edi/lifecycle.py` | What happens to a finding between runs — identity, duration, and the three conditions on resolving one |
+| `edi/report/` | `tally` counts once, `rollup` aggregates the hierarchy, `findings` carries one, `focus` ranks them without collapsing them, `render` renders four ways, `assemble` cross-checks |
+| `edi/report/briefing.py` | The same run in six sections and a word budget — a projection of the report, with no arithmetic of its own |
 
 `tally` is the only place that counts. Every renderer reads the same structure
 and `render.cross_check` proves they agree before anything is written; a
 renderer that does arithmetic of its own is the bug that check exists for.
+
+Detection lives in `edi/rules/` and nowhere else. A rule is declarative JSON
+naming a **predicate** the package implements, plus that predicate's
+parameters — not an expression language. The trade is deliberate: retuning,
+scoping, disabling or duplicating a rule is a configuration change; asking a
+question of a new *shape* is a predicate and its test. Two things follow:
+
+- **A rule that could not run is an output.** `unobservable` and
+  `insufficient-history` are reported by name, with a reason, in every format.
+  A rule that quietly produced nothing reads exactly like a rule that passed.
+- **A predicate never picks a severity.** It names a `variant` of its
+  condition; a rule maps variants to severities in its params. Otherwise half
+  the severity in the report is in code and half in configuration.
+
+A rule says whether something is true now; `edi/lifecycle.py` says whether it
+is the same problem as yesterday. It advances once per collection, from `edi
+collect`, and `edi report` only reads it. The rule it exists to enforce in code
+rather than in prose: **a finding is resolved only when the run was entitled to
+conclude it** — complete collection, rule evaluated, subject readable. Anything
+less is `unobservable`, which keeps the duration and keeps the finding on the
+books. A failed collection that silently closed four risks is the failure this
+module exists to prevent.
 
 Operational detail — paths, exit codes, credentials, scheduling — lives in
 `docs/edi-operations.md`, not here and not in a module docstring.
@@ -161,7 +189,7 @@ is MCP-only, so the model passes its fields in as structured input.
 ```bash
 python3 -m unittest discover -s tests
 python3 tests/measure_run.py      # LLM-facing input size, full run vs incremental
-python3 tests/make_edi_sample.py  # regenerate examples/edi-sample-report.md
+python3 tests/make_edi_sample.py  # regenerate the two examples/edi-sample-*.md
 ```
 
 Report sizes in whatever unit was actually measured. Do not convert bytes to
@@ -176,8 +204,9 @@ tokens by dividing, and do not state a cost saving without measuring one.
 - Do not paste real issue titles, real PR links, or anything from a private repo.
 - Keep them consistent with each other — `sample-rollup.md` should look like what
   the skill would actually produce from `jira-link-section.md`.
-- `edi-sample-report.md` is generated, not written. Change the generator and
-  re-run it; do not edit the output by hand.
+- `edi-sample-report.md` and `edi-sample-briefing.md` are generated from one
+  synthetic run, not written. Change the generator and re-run it; do not edit
+  either output by hand.
 
 ## Commits
 
