@@ -17,6 +17,7 @@ Every fixture is synthetic.
 from __future__ import annotations
 
 import csv
+import html
 import io
 import json
 import os
@@ -99,7 +100,9 @@ class TallyTest(ReportTest):
         ratio = self.build()["tally"]["progress"]["doneOfObservable"]
         self.assertEqual(ratio["state"], "observed")
         self.assertEqual((ratio["numerator"], ratio["denominator"]), (1, 2))
-        self.assertEqual(ratio["percent"], 50.0)
+        self.assertEqual(ratio["pct"], 50.0)
+        # The denominator and the methodology travel with the number.
+        self.assertEqual(render_mod.ratio_text(ratio), "1/2 (50%, count-based)")
 
     def test_a_ratio_with_no_observable_denominator_is_unknown_not_zero(self):
         self.record(
@@ -110,9 +113,21 @@ class TallyTest(ReportTest):
         )
         ratio = self.build()["tally"]["progress"]["doneOfObservable"]
         self.assertEqual(ratio["state"], "unknown")
-        self.assertIsNone(ratio["percent"])
+        self.assertIsNone(ratio["pct"])
         self.assertIn("unknown", render_mod.ratio_text(ratio))
         self.assertNotIn("0%", render_mod.ratio_text(ratio))
+
+    def test_an_empty_release_is_not_applicable_and_not_unknown(self):
+        # Two different empties. Nothing to count is `N/A`; something to count
+        # that could not be read is `unknown`. A reader who cannot tell them
+        # apart cannot tell an empty release from a failed collection.
+        self.record(nodes=[node("jira:RHOAIENG-1000")],
+                    states={"jira:RHOAIENG-1000": state("done")},
+                    memberships=[])
+        ratio = self.build()["tally"]["progress"]["doneOfObservable"]
+        self.assertEqual(ratio["state"], "na")
+        self.assertIn("no items in direct scope", ratio["reason"])
+        self.assertIn("N/A", render_mod.ratio_text(ratio))
 
     def test_contributing_work_is_counted_apart_from_direct_scope(self):
         self.record(
@@ -216,11 +231,40 @@ class UpstreamStatusTest(unittest.TestCase):
 
 
 class FindingShapeTest(unittest.TestCase):
-    def test_a_risk_category_cannot_be_constructed_in_this_build(self):
-        for category in ("confirmed-risk", "potential-risk", "blocker"):
-            with self.assertRaises(ValueError, msg=category):
-                findings_mod.Finding(category, "high", "high", "t", "d", "p",
-                                     "a")
+    def test_a_finding_with_no_provenance_cannot_be_constructed(self):
+        for provenance in (None, "", "   "):
+            with self.assertRaises(ValueError, msg=repr(provenance)):
+                findings_mod.Finding("potential-risk", "high", "high", "t",
+                                     "d", provenance, "a")
+
+    def test_a_finding_with_no_action_cannot_be_constructed(self):
+        for action in (None, "", "   "):
+            with self.assertRaises(ValueError, msg=repr(action)):
+                findings_mod.Finding("potential-risk", "high", "high", "t",
+                                     "d", "p", action)
+
+    def test_a_risk_category_is_allowed_once_it_states_its_evidence(self):
+        finding = findings_mod.Finding("confirmed-risk", "high", "high", "t",
+                                       "d", "p", "a")
+        self.assertEqual(finding.as_dict()["category"], "confirmed-risk")
+
+    def test_rewording_a_finding_does_not_change_its_identity(self):
+        def made(title):
+            return findings_mod.Finding(
+                "potential-risk", "high", "high", title, "d", "p", "a",
+                subject_id="jira:RHOAIENG-1000", rule_id="stale-open-item")
+
+        self.assertEqual(made("one wording").finding_id,
+                         made("another wording entirely").finding_id)
+
+    def test_one_rule_reporting_two_variants_produces_two_identities(self):
+        def made(variant):
+            return findings_mod.Finding(
+                "data-quality", "high", "high", "t", "d", "p", "a",
+                rule_id="collection-gaps", variant=variant)
+
+        self.assertNotEqual(made("forbidden").finding_id,
+                            made("rate-limited").finding_id)
 
     def test_an_unowned_action_names_the_configuration_to_fix(self):
         finding = findings_mod.Finding("planning-gap", "low", "high", "t", "d",
@@ -443,11 +487,26 @@ class RenderTest(ReportTest):
         for name, text in self.rendered().items():
             self.assertIn("run-1", text, name)
 
-    def test_risk_is_a_section_that_says_it_was_not_assessed(self):
+    def test_the_risk_section_says_how_many_rules_could_fire(self):
         self.populate()
+        report = self.build()
+        note = render_mod.risk_note(report)
         rendered = self.rendered()
-        for name in ("markdown", "html"):
-            self.assertIn(render_mod.RISK_NOTE, rendered[name], name)
+        self.assertIn(note, rendered["markdown"])
+        self.assertIn(html.escape(note), rendered["html"])
+        self.assertIn("A rule that could not run is not a rule that passed.",
+                      note)
+
+    def test_a_rule_that_could_not_run_is_named_in_every_prose_format(self):
+        self.populate()
+        report = self.build()
+        unrun = render_mod.unrun_rules(report)
+        self.assertTrue(unrun, "the sample should exercise at least one")
+        rendered = self.rendered()
+        for entry in unrun:
+            line = render_mod.rule_status_text(entry)
+            self.assertIn(line, rendered["markdown"], entry["id"])
+            self.assertIn(html.escape(line), rendered["html"], entry["id"])
 
     def test_progress_risk_and_confidence_are_three_sections(self):
         self.populate()
