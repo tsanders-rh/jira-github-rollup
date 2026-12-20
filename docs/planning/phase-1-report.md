@@ -1,11 +1,11 @@
 # Phase 1 — completion report
 
-**Date:** 2026-12-19 · **Branch:** `engineering-delivery-intelligence` · **Status:** complete, committed locally, nothing pushed
+**Date:** 2026-12-19 · **Branch:** `engineering-delivery-intelligence` · **Status:** complete, committed and pushed to the branch; not merged
 
 Phase 1 is done against every acceptance criterion in `phase-1-tasks.md`. The eight tasks
 are implemented, tested offline against synthetic fixtures, and committed as eight signed
-commits on the branch. Nothing has been pushed, no job is scheduled, and **no run has been
-made against a real Jira or a real GitHub** — see §7, which is the one part of the
+commits on the branch. Nothing is merged to `main`, no job is scheduled, and **no run has
+been made against a real Jira or a real GitHub** — see §7, which is the one part of the
 definition of done that could not be met.
 
 Phase 2 has not been started and is not authorized.
@@ -336,10 +336,10 @@ Unchanged from the end of Phase 0. Neither blocked Phase 1, both block the first
 | A Jira credential on this machine | A conscious acceptance of a personal token, or a provisioned read-only service account |
 | The real seed JQL for the target release | Actual projects, fix version, dependency labels, and whether contributing work carries the fix version |
 
-One decision is now also outstanding on the repository itself: **sixteen signed commits
-sit unpushed on `engineering-delivery-intelligence`**, and the origin is public. Nothing
-in them contains a real key, title, org or person — that is enforced by test and by
-convention — but publishing is your call, not mine.
+The repository decision that was outstanding here has been taken: the branch is pushed to
+the public origin, with every signed commit on it. Nothing in them contains a real key,
+title, org or person — that is enforced by test and by convention, and was re-checked
+against the tracked file set before the push. The branch is not merged to `main`.
 
 ---
 
