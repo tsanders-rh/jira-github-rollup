@@ -217,8 +217,9 @@ def _collect(args, config, out, err):
         # Said once, plainly, rather than as a wall of identical auth gaps.
         err.write(
             "edi: no Jira credential is configured, so every seed will be "
-            "recorded as a gap. Set JIRA_BASE_URL and JIRA_API_TOKEN_FILE "
-            "(preferred) or JIRA_API_TOKEN.\n")
+            "recorded as a gap. Set JIRA_API_TOKEN_FILE (preferred) or "
+            "JIRA_API_TOKEN; the site comes from jira.baseUrl in the "
+            "configuration.\n")
 
     cache = None if args.no_cache else collect_mod.open_cache(config)
     collector = collect_mod.Collector(config, jira=jira, github=github,

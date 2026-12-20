@@ -16,6 +16,9 @@ GitHub and is already authenticated.
 python3 -m edi --help
 ```
 
+**Setting it up for the first time?** `docs/edi-quickstart.md` is the ten-step path from
+nothing to a first briefing. This document is the reference behind it.
+
 ---
 
 ## 1. Configure a release
@@ -59,8 +62,7 @@ the environment and prefers the file form, so the token is not visible in `ps` o
 shell history:
 
 ```bash
-export JIRA_BASE_URL=https://example.atlassian.net
-export JIRA_EMAIL=you@example.com
+export JIRA_EMAIL=you@example.com                             # Cloud only
 export JIRA_API_TOKEN_FILE=~/.jira-github-rollup/jira-token   # preferred
 # or, less good:
 export JIRA_API_TOKEN=...
@@ -69,6 +71,10 @@ export JIRA_API_TOKEN=...
 ```bash
 chmod 600 ~/.jira-github-rollup/jira-token
 ```
+
+The site comes from `jira.baseUrl` in the release configuration; the CLI passes it
+explicitly. `JIRA_BASE_URL` is a fallback for code constructing a `JiraClient` directly
+and has no effect on `edi collect`.
 
 Set `JIRA_EMAIL` only for Jira Cloud. The client sends Basic auth when an email is
 present and `Bearer` when it is not, which is the form a Data Center personal access
@@ -81,8 +87,9 @@ token needs; an email left over in the environment turns a working PAT into a 40
 > configuring a site:
 >
 > ```bash
+> SITE=https://your-site.example.com
 > for v in 2 3; do
->   curl -s -o /dev/null -w "v$v=%{http_code}\n" "$JIRA_BASE_URL/rest/api/$v/serverInfo"
+>   curl -s -o /dev/null -w "v$v=%{http_code}\n" "$SITE/rest/api/$v/serverInfo"
 > done
 > ```
 >
@@ -563,7 +570,6 @@ Write `~/Library/LaunchAgents/com.example.edi.collect.plist`:
   <key>EnvironmentVariables</key>
   <dict>
     <!-- The path to the token, never the token. -->
-    <key>JIRA_BASE_URL</key><string>https://example.atlassian.net</string>
     <key>JIRA_EMAIL</key><string>you@example.com</string>
     <key>JIRA_API_TOKEN_FILE</key><string>/Users/you/.jira-github-rollup/jira-token</string>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>

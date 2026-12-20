@@ -167,6 +167,8 @@ module exists to prevent.
 
 Operational detail — paths, exit codes, credentials, scheduling — lives in
 `docs/edi-operations.md`, not here and not in a module docstring.
+`docs/edi-quickstart.md` is the first-run path through it; keep the two in step,
+and keep setup instructions out of this file.
 
 ## Scripts and tests
 
