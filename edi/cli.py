@@ -1,10 +1,11 @@
 """`edi` — the command line.
 
-Four subcommands, no interactive state, no daemon:
+Five subcommands, no interactive state, no daemon:
 
     edi validate --config <file>
     edi collect  --config <file> [--dry-run]
     edi report   --config <file> [--run-id ID]
+    edi brief    --config <file> [--run-id ID]
     edi runs     --config <file>
 
 Three things this file is responsible for and nothing else is:
@@ -32,6 +33,7 @@ import sys
 
 from . import collect as collect_mod
 from . import config as config_mod
+from . import lifecycle
 from . import paths
 from .errors import ConfigError, EdiError
 from . import report as report_mod
@@ -96,9 +98,29 @@ def build_parser():
                         help="repeatable; default is all four")
     report.add_argument("--out", default=None,
                         help="directory to write into (default: per release)")
+    report.add_argument("--baseline", default=None,
+                        help="what to compare against: previous, yesterday, "
+                             "first, <n>-days, YYYY-MM-DD or a run id "
+                             "(default: the release config, else previous)")
     report.add_argument("--stdout", default=None,
                         choices=sorted(report_mod.FORMATS),
                         help="also print this format to stdout")
+
+    brief = common("brief", "render the short daily briefing for a stored run")
+    brief.add_argument("--run-id", default=None,
+                       help="default: the most recent run for this release")
+    brief.add_argument("--format", action="append", dest="formats",
+                       choices=sorted(report_mod.briefing.FORMATS),
+                       help="repeatable; default is all four")
+    brief.add_argument("--out", default=None,
+                       help="directory to write into (default: per release)")
+    brief.add_argument("--baseline", default=None,
+                       help="what to compare against: previous, yesterday, "
+                            "first, <n>-days, YYYY-MM-DD or a run id "
+                            "(default: the release config, else previous)")
+    brief.add_argument("--stdout", default=None,
+                       choices=sorted(report_mod.briefing.FORMATS),
+                       help="also print this format to stdout")
 
     runs = common("runs", "list stored collection runs")
     runs.add_argument("--limit", type=int, default=20)
@@ -126,7 +148,8 @@ def main(argv=None, out=None, err=None):
 
     try:
         handler = {"validate": _validate, "collect": _collect,
-                   "report": _report, "runs": _runs}[args.command]
+                   "report": _report, "brief": _brief,
+                   "runs": _runs}[args.command]
         return handler(args, config, out, err)
     except (SchemaTooNew, report_mod.ReportError, EdiError) as exc:
         err.write(f"edi: {exc}\n")
@@ -210,6 +233,13 @@ def _collect(args, config, out, err):
         store.register_release(config)
         store.record(collection)
         _print_summary(collection.summary(), out)
+        # After the run is stored and before anything is rendered. The
+        # lifecycle is advanced exactly here, once per collection: `edi
+        # report` reads it and never moves it, so re-rendering a run cannot
+        # age a finding or close one.
+        _print_lifecycle(
+            lifecycle.advance(store, config, store.run(collection.run_id)),
+            out)
         if args.report:
             report = report_mod.build(store, config, run_id=collection.run_id)
             written = report_mod.write(report, _report_dir(args, config))
@@ -254,11 +284,35 @@ def _dry_run(args, config, jira, out):
 
 def _report(args, config, out, err):
     with Store(_database_path(args, config, create=False), create=False) as store:
-        report = report_mod.build(store, config, run_id=args.run_id)
+        report = report_mod.build(store, config, run_id=args.run_id,
+                                  baseline=args.baseline)
         folder = _report_dir(args, config)
         written = report_mod.write(report, folder, formats=args.formats)
         if args.stdout:
             out.write(report_mod.render_all(report, [args.stdout])[args.stdout])
+        else:
+            for name in sorted(written):
+                out.write(f"{name:<9} {written[name]}\n")
+        completeness = report["collection"]["completeness"]
+    return _COMPLETENESS_EXIT.get(completeness, EXIT_ERROR)
+
+
+def _brief(args, config, out, err):
+    """The same run as `report`, in six sections and a word budget.
+
+    It exits on the collection's completeness exactly as `report` does. A
+    briefing from a partial run is worth reading and says so in its first
+    claim; a scheduled job still needs the exit code to know.
+    """
+    with Store(_database_path(args, config, create=False), create=False) as store:
+        report = report_mod.build(store, config, run_id=args.run_id,
+                                  baseline=args.baseline)
+        brief = report_mod.briefing.build(report)
+        written = report_mod.briefing.write(brief, _report_dir(args, config),
+                                            formats=args.formats)
+        if args.stdout:
+            out.write(report_mod.briefing.render_all(
+                brief, [args.stdout])[args.stdout])
         else:
             for name in sorted(written):
                 out.write(f"{name:<9} {written[name]}\n")
@@ -299,6 +353,28 @@ def _print_summary(summary, out):
               f"github {summary['requests'].get('github', 0)}\n")
     if summary["truncated"]:
         out.write("  truncated       yes — a traversal ceiling was reached\n")
+
+
+def _print_lifecycle(summary, out):
+    """What the collection did to the findings already on the books.
+
+    `unobservable` is printed whenever it is non-zero and the others only
+    when they are, because it is the one a reader would otherwise assume
+    away: findings that went quiet because nobody could look at them are the
+    ones most likely to be mistaken for progress.
+    """
+    if not summary["advanced"]:
+        out.write(f"  findings        not advanced — {summary['reason']}\n")
+        return
+    parts = [f"{len(summary[name])} {name}" for name in
+             ("opened", "reopened", "redefined", "resolved", "persisting")
+             if summary[name]]
+    parts.append(f"{len(summary['unobservable'])} unobservable")
+    out.write(f"  findings        {summary['tracked']} tracked — "
+              + ", ".join(parts) + "\n")
+    if summary["unobservable"]:
+        out.write("                  an unobservable finding was not "
+                  "re-checked this run; it is not resolved\n")
 
 
 def _database_path(args, config, create=True):

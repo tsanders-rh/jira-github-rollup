@@ -317,6 +317,46 @@ class ReportCommandTest(CliTest):
         self.assertIn("unreachable", out)
 
 
+class BriefCommandTest(CliTest):
+    def test_brief_writes_four_formats_beside_the_report(self):
+        self.run_cli("collect")
+        folder = os.path.join(self.home, "briefings")
+        code, out, _ = self.run_cli("brief", "--out", folder)
+        self.assertEqual(code, cli.EXIT_OK)
+        written = sorted(os.listdir(folder))
+        self.assertEqual([name.rsplit(".", 1)[1] for name in written],
+                         ["csv", "html", "json", "md"])
+        for name in written:
+            self.assertIn("-briefing.", name,
+                          "a briefing must not overwrite the report")
+            self.assertIn(name, out)
+
+    def test_the_briefing_can_be_printed_to_stdout(self):
+        self.run_cli("collect")
+        code, out, _ = self.run_cli("brief", "--stdout", "markdown",
+                                    "--out", os.path.join(self.home, "b"))
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertIn("## In brief", out)
+        self.assertIn("1. What the data shows", out)
+
+    def test_briefing_a_partial_run_exits_one_and_says_so_in_its_first_claim(self):
+        self.world = {"search": {SEED_JQL: [fakejira.issue("RHOAIENG-1234",
+                                                           issuetype="Epic")]},
+                      "children": {}, "forbiddenChildren": ["RHOAIENG-1234"]}
+        self.run_cli("collect")
+        code, out, _ = self.run_cli("brief", "--stdout", "markdown",
+                                    "--out", os.path.join(self.home, "b"))
+        self.assertEqual(code, cli.EXIT_PARTIAL)
+        self.assertIn("This run was partial", out)
+        self.assertIn("a floor, not a total", out)
+
+    def test_briefing_an_empty_database_refuses_rather_than_briefing_zeroes(self):
+        code, out, err = self.run_cli("brief")
+        self.assertEqual(code, cli.EXIT_ERROR)
+        self.assertEqual(out, "")
+        self.assertIn("no collection run is stored", err)
+
+
 # --- the two standing guarantees ------------------------------------------
 
 
@@ -328,7 +368,8 @@ class SecrecyTest(CliTest):
         os.environ["JIRA_API_TOKEN_FILE"] = token_file
 
         commands = (["validate"], ["collect", "--dry-run"], ["collect"],
-                    ["collect", "--report"], ["report"], ["runs"])
+                    ["collect", "--report"], ["report"], ["brief"],
+                    ["runs"])
         for command in commands:
             for verbosity in ([], ["-v"]):
                 _, out, err = self.run_cli(*(command + verbosity))
