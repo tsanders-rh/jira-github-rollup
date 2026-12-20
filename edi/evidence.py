@@ -147,6 +147,17 @@ def evidence_hash(issue=None, pulls=(), checks=(), relationships=(),
     return _util.sha256(components(issue, pulls, checks, relationships, milestone))
 
 
+def content_hash(issue=None):
+    """A hash over the item's own fields, and nothing about its surroundings.
+
+    Kept apart from `evidence_hash` because the two answer different
+    questions. "Is this worth re-reading" is yes when a child appears; "did
+    this item change" is not, and a comparison that used the evidence hash
+    would report a content change on every parent of every new child.
+    """
+    return _util.sha256(_content_digest(issue))
+
+
 def stale(previous_hash, current_hash):
     """Whether an item must be re-read.
 

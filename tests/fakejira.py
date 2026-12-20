@@ -38,12 +38,18 @@ PARENT_JQL = re.compile(r'^parent = "([^"]+)"')
 
 
 def issue(key, summary="An invented issue", status="To Do",
-          category="new", issuetype="Story", **extra):
-    """A minimal issue shaped like the subset of fields EDI reads."""
+          category="new", issuetype="Story", resolution=None, **extra):
+    """A minimal issue shaped like the subset of fields EDI reads.
+
+    `resolution` is left null unless a test asks for one, because a Jira
+    issue in the done category with no resolution recorded is a real shape
+    and the rollup reports it apart from a completed one.
+    """
     fields = {
         "summary": summary,
         "status": {"name": status, "statusCategory": {"key": category}},
         "issuetype": {"name": issuetype},
+        "resolution": {"name": resolution} if resolution else None,
         "assignee": None,
         "priority": {"name": "Normal"},
         "fixVersions": [],

@@ -7,6 +7,25 @@ class EdiError(Exception):
     """Base for everything this package raises deliberately."""
 
 
+class Problem:
+    """One validation failure, with the JSON path that reached it.
+
+    Lives here rather than in `config` because the rule catalog reports the
+    same way, and a reader fixing a file should not be able to tell which
+    validator produced which line.
+    """
+
+    __slots__ = ("path", "message", "hint")
+
+    def __init__(self, path, message, hint=None):
+        self.path = path
+        self.message = message
+        self.hint = hint
+
+    def __repr__(self):  # pragma: no cover - debugging aid
+        return f"Problem({self.path!r}, {self.message!r})"
+
+
 class ConfigError(EdiError):
     """A release configuration is unusable.
 

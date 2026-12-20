@@ -19,6 +19,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -26,6 +27,7 @@ if ROOT not in sys.path:
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fakejira  # noqa: E402
+import schema_v1  # noqa: E402
 from edi import collect, config as config_mod, evidence, paths  # noqa: E402
 from edi import traverse  # noqa: E402
 from edi.sources.github import GithubSource  # noqa: E402
@@ -129,13 +131,15 @@ def state(status_category="todo", tracking_model="jira-native", **extra):
     base = {"title": "An invented issue", "url": None, "statusName": "To Do",
             "statusCategory": status_category, "trackingModel": tracking_model,
             "trackingConfidence": "high", "assignee": None, "priority": None,
-            "estimate": None, "evidenceHash": "sha256:0"}
+            "estimate": None, "evidenceHash": "sha256:0",
+            "contentHash": "sha256:content-0"}
     base.update(extra)
     return base
 
 
 def collection(run_id, nodes=(), states=None, edges=None, memberships=(),
-               completeness="complete", gaps=(), release="example-3.7"):
+               completeness="complete", gaps=(), release="example-3.7",
+               dependencies=None):
     out = collect.Collection(release, "sha256:config", run_id)
     out.started_at = "2026-12-19T09:00:00Z"
     out.finished_at = "2026-12-19T09:05:00Z"
@@ -146,6 +150,8 @@ def collection(run_id, nodes=(), states=None, edges=None, memberships=(),
     out.memberships = list(memberships)
     if edges is not None:
         out.edges = edges
+    if dependencies is not None:
+        out.dependencies = dependencies
     return out
 
 
@@ -162,6 +168,52 @@ class StoreTest(unittest.TestCase):
 
 
 # --- schema ---------------------------------------------------------------
+
+
+def _version_1_database():
+    """A database as the previous build left it, with a row in every table
+    the migration touches."""
+    connection = sqlite3.connect(":memory:")
+    connection.executescript(schema_v1.DDL)
+    connection.execute(
+        "INSERT INTO schema_meta (key, value) VALUES ('schema_version', '1')")
+    connection.execute(
+        "INSERT INTO release (release_id, name) VALUES ('example-3.7', '3.7')")
+    connection.execute(
+        "INSERT INTO collection_run (run_id, release_id, config_version, "
+        "started_at, trigger, status, completeness) "
+        "VALUES ('run-1', 'example-3.7', 'sha256:c', '2026-12-18T09:00:00Z', "
+        "'manual', 'committed', 'complete')")
+    connection.execute(
+        "INSERT INTO work_item (item_id, system, item_key, kind, "
+        "first_seen_at, first_run_id) VALUES ('jira:RHOAIENG-1234', 'jira', "
+        "'RHOAIENG-1234', 'epic', '2026-12-18T09:00:00Z', 'run-1')")
+    connection.execute(
+        "INSERT INTO work_item_state (run_id, item_id, observed_at, access, "
+        "title, status_category, tracking_model, estimate, evidence_hash) "
+        "VALUES ('run-1', 'jira:RHOAIENG-1234', '2026-12-18T09:00:00Z', 'ok', "
+        "'An invented epic', 'in_progress', 'jira-native', 5.0, 'sha256:0')")
+    connection.execute(
+        "INSERT INTO release_membership (release_id, item_id, role, "
+        "provenance, commitment, first_seen_run, last_seen_run) "
+        "VALUES ('example-3.7', 'jira:RHOAIENG-1234', 'direct', 'seed-query', "
+        "'committed', 'run-1', 'run-1')")
+    connection.execute(
+        "INSERT INTO finding (finding_id, release_id, category, severity, "
+        "confidence, title, state, first_run_id, last_run_id, opened_at, "
+        "changed_at) VALUES ('f1', 'example-3.7', 'planning-gap', 'medium', "
+        "'high', 'An invented finding', 'open', 'run-1', 'run-1', "
+        "'2026-12-18T09:00:00Z', '2026-12-18T09:00:00Z')")
+    connection.commit()
+    return connection
+
+
+def _row_counts(connection):
+    tables = [row[0] for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name NOT LIKE 'sqlite_%'")]
+    return {name: connection.execute(
+        f"SELECT count(*) FROM {name}").fetchone()[0] for name in tables}
 
 
 class SchemaTest(StoreTest):
@@ -209,12 +261,180 @@ class SchemaTest(StoreTest):
                      "upstream_mapping", "incidental-description", 0,
                      "2026-12-19T09:00:00Z", "run-1"))
 
+    def test_a_version_1_database_migrates_and_keeps_every_row(self):
+        connection = _version_1_database()
+        self.addCleanup(connection.close)
+        before = _row_counts(connection)
+
+        self.assertEqual(schema_mod.apply(connection), SCHEMA_VERSION)
+
+        after = _row_counts(connection)
+        for table, count in before.items():
+            if table == "finding":
+                continue  # copied into risk_finding; asserted below
+            self.assertEqual(after.get(table), count,
+                             f"{table} lost rows across the migration")
+        self.assertEqual(
+            connection.execute("SELECT item_id, status_category, estimate "
+                               "FROM work_item_state").fetchall(),
+            [("jira:RHOAIENG-1234", "in_progress", 5.0)])
+
+    def test_the_migration_adds_the_columns_the_rollup_reads(self):
+        connection = _version_1_database()
+        self.addCleanup(connection.close)
+        schema_mod.apply(connection)
+        columns = {row[1] for row in
+                   connection.execute("PRAGMA table_info(work_item_state)")}
+        for name in schema_mod.V2_STATE_COLUMNS:
+            self.assertIn(name, columns)
+        # Added, not back-filled with a guess: the previous build never read
+        # these fields, so for an already-collected run they are unknown.
+        self.assertEqual(
+            connection.execute("SELECT status_reason, issue_type, labels "
+                               "FROM work_item_state").fetchone(),
+            (None, None, None))
+
+    def test_a_version_1_finding_survives_as_a_risk_finding(self):
+        connection = _version_1_database()
+        self.addCleanup(connection.close)
+        schema_mod.apply(connection)
+        rows = connection.execute(
+            "SELECT finding_id, rule_id, rules_version, title "
+            "FROM risk_finding").fetchall()
+        self.assertEqual(rows, [("f1", "legacy", "v0", "An invented finding")])
+        self.assertNotIn("finding", {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")})
+
     def test_a_value_outside_a_vocabulary_is_refused_with_its_name(self):
         bad = collection("run-1", nodes=[node("jira:RHOAIENG-1234")],
                          states={"jira:RHOAIENG-1234": state(status_category="nearly")})
         with self.assertRaises(ValueError) as caught:
             self.store.record(bad)
         self.assertIn("status category", str(caught.exception))
+
+    def test_the_phase_1_tables_arrive_with_a_version_1_migration(self):
+        # The three tables the lifecycle and the blocker report need. A
+        # migrated database that was missing one of them would fail on the
+        # first collection, not at open.
+        connection = _version_1_database()
+        self.addCleanup(connection.close)
+        schema_mod.apply(connection)
+        present = {row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        for table in ("risk_finding", "risk_observation", "dependency",
+                      "dependency_observation"):
+            self.assertIn(table, present)
+
+
+# --- the vocabularies on the Phase 1 tables -------------------------------
+
+
+STAMP = "2026-12-19T09:00:00Z"
+
+
+def finding_row(**overrides):
+    row = {"finding_id": "f1", "rule_id": "an-invented-rule",
+           "rules_version": "sha256:rules", "category": "planning-gap",
+           "severity": "medium", "confidence": "high",
+           "subject_id": "jira:RHOAIENG-1234", "subject": "RHOAIENG-1234",
+           "variant": "no-link", "title": "An invented finding",
+           "state": "open", "first_run_id": "run-1", "last_run_id": "run-1",
+           "opened_at": STAMP, "changed_at": STAMP}
+    row.update(overrides)
+    return row
+
+
+def observation_row(**overrides):
+    row = {"run_id": "run-1", "finding_id": "f1", "state": "open",
+           "severity": "medium", "confidence": "high", "observed_at": STAMP}
+    row.update(overrides)
+    return row
+
+
+class FindingVocabularyTest(StoreTest):
+    """A finding and its sighting are checked as strictly as a work item.
+
+    The observation's `state` is the one that carries `unobservable`, and a
+    value outside the vocabulary there is the quietest possible failure: it
+    stores, it counts, and every reader looking for a known state skips it —
+    so a parked finding reads as a resolved one.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.store.record(collection("run-1", nodes=[node("jira:RHOAIENG-1234")],
+                                     states={"jira:RHOAIENG-1234": state()}))
+
+    def record(self, row=None, observation=None):
+        self.store.record_findings(
+            "example-3.7", "run-1", [row or finding_row()],
+            [observation or observation_row()])
+
+    def test_a_well_formed_finding_and_sighting_are_stored(self):
+        self.record()
+        self.assertEqual([row["finding_id"]
+                          for row in self.store.findings("example-3.7")], ["f1"])
+        self.assertEqual([row["state"]
+                          for row in self.store.finding_observations("run-1")],
+                         ["open"])
+
+    def test_a_confidence_outside_the_vocabulary_is_refused(self):
+        with self.assertRaises(ValueError) as caught:
+            self.record(row=finding_row(confidence="fairly sure"))
+        self.assertIn("confidence", str(caught.exception))
+
+    def test_a_misspelled_observation_state_is_refused_not_stored(self):
+        with self.assertRaises(ValueError) as caught:
+            self.record(observation=observation_row(state="unobserveable"))
+        self.assertIn("finding state", str(caught.exception))
+        self.assertEqual(self.store.finding_observations("run-1"), [])
+
+    def test_a_severity_outside_the_vocabulary_is_refused_on_the_sighting_too(self):
+        with self.assertRaises(ValueError):
+            self.record(observation=observation_row(severity="urgent"))
+
+
+class DependencyVocabularyTest(StoreTest):
+    """The same check, where a future caller could write around `Dependency`.
+
+    `depend.Dependency` validates its own provenance; this asserts the store
+    does too, for the same reason the `upstream_mapping` CHECK is in the
+    schema as well as in `relate.py`.
+    """
+
+    def edge(self, **overrides):
+        values = {"source": "jira:RHOAIENG-1234", "target_ref": "PLATFORM-900",
+                  "target_id": None, "direction": "blocked_by",
+                  "provenance": "jira-issue-link", "declared": True,
+                  "detail": None}
+        values.update(overrides)
+        values["key"] = (values["source"], values["target_ref"],
+                         values["direction"], values["provenance"])
+        return SimpleNamespace(**values)
+
+    def record(self, edge):
+        self.store.record(collection(
+            "run-1", nodes=[node("jira:RHOAIENG-1234")],
+            states={"jira:RHOAIENG-1234": state()}, dependencies=[edge]))
+
+    def test_a_declared_edge_is_stored_with_its_sighting(self):
+        self.record(self.edge())
+        rows = self.store.connection.execute(
+            "SELECT provenance, state FROM dependency JOIN "
+            "dependency_observation USING (dependency_id)").fetchall()
+        self.assertEqual([tuple(row) for row in rows],
+                         [("jira-issue-link", "present")])
+
+    def test_a_provenance_outside_the_vocabulary_is_refused(self):
+        with self.assertRaises(ValueError) as caught:
+            self.record(self.edge(provenance="somebody-said-so"))
+        self.assertIn("dependency provenance", str(caught.exception))
+
+    def test_a_direction_outside_the_vocabulary_is_refused(self):
+        with self.assertRaises(ValueError) as caught:
+            self.record(self.edge(direction="depends-on"))
+        self.assertIn("dependency direction", str(caught.exception))
 
 
 # --- runs and history -----------------------------------------------------

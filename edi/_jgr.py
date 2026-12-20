@@ -23,4 +23,4 @@ SCRIPTS_DIR = os.path.join(
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
-from jgr import cache, ghclient, refs, util  # noqa: E402,F401
+from jgr import cache, ghclient, metrics, refs, util  # noqa: E402,F401

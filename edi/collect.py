@@ -16,7 +16,7 @@ Raw payloads go to the cache under `$JGR_HOME`, never to stdout.
 
 from __future__ import annotations
 
-from . import evidence, model, paths, relate, traverse
+from . import depend, evidence, model, paths, relate, traverse
 from ._jgr import cache as _cache
 from ._jgr import util as _util
 
@@ -72,6 +72,7 @@ class Collection:
         self.completeness = "failed"
         self.nodes = []
         self.edges = relate.RelationshipSet()
+        self.dependencies = depend.DependencySet()
         self.gaps = []
         self.requests = {"jira": 0, "github": 0}
         self.states = {}
@@ -165,6 +166,7 @@ class Collector:
                 node, walk, milestone_fingerprint, unread
             )
         collection.memberships = self._memberships(walk)
+        collection.dependencies = self._dependencies(walk)
         collection.finished_at = _util.iso(_util.utcnow())
 
         if self.cache is not None:
@@ -202,6 +204,10 @@ class Collector:
             + walk.edges.into(node.item_id),
             milestone=milestone_fingerprint,
         )
+        # The same payload without its surroundings. Stored beside the
+        # evidence hash rather than derived from it, because a comparison
+        # asking "did this item change" must not see a new child as one.
+        state["contentHash"] = evidence.content_hash(node.payload)
         return state
 
     def _jira_state(self, node):
@@ -217,6 +223,18 @@ class Collector:
             "statusCategory": model.jira_status_category(
                 category_key, status.get("name"), self.config.status_overrides
             ),
+            # The resolution, kept raw. A Jira issue in the done category with
+            # no resolution is closed with nothing recorded about why, and the
+            # rollup reports that separately from a completed one.
+            "statusReason": (fields.get("resolution") or {}).get("name")
+            if isinstance(fields.get("resolution"), dict) else None,
+            "issueType": (fields.get("issuetype") or {}).get("name")
+            if isinstance(fields.get("issuetype"), dict) else None,
+            "labels": fields.get("labels") or [],
+            # Raw, and kept per run: an item moving between fix versions is a
+            # release-target change whether or not it is still in scope under
+            # today's seeds, and membership alone cannot show that.
+            "fixVersions": _version_names(fields.get("fixVersions")),
             "assignee": _display_name(fields.get("assignee")),
             "priority": (fields.get("priority") or {}).get("name"),
             "estimate": _number(fields.get(estimate_field)) if estimate_field
@@ -233,6 +251,18 @@ class Collector:
                 payload.get("state"),
                 payload.get("stateReason") or payload.get("state_reason"),
             ),
+            "statusReason": payload.get("stateReason")
+            or payload.get("state_reason"),
+            "issueType": _github_type(payload),
+            "labels": _label_names(payload.get("labels")),
+            # A GitHub milestone is the nearest thing GitHub has to a fix
+            # version, and it moves for the same reasons, so it is compared
+            # the same way rather than given a column of its own.
+            "fixVersions": _milestone_names(payload.get("milestone")),
+            # The upstream due date, kept because a milestone landing after
+            # the release milestone is the one upstream fact that can be
+            # checked rather than asserted.
+            "milestoneDue": _milestone_due(payload.get("milestone")),
             "assignee": _first_login(payload.get("assignees")),
             "priority": None,
             "estimate": None,
@@ -305,6 +335,38 @@ class Collector:
                 payload.get("state"),
                 payload.get("stateReason") or payload.get("state_reason"))
         return bucket in MOVED
+
+    # --- dependencies -----------------------------------------------------
+
+    def _dependencies(self, walk):
+        """What each readable item says it is waiting on, from three sources.
+
+        Only readable nodes are scanned. An item we were refused has no text
+        to read, and recording no dependency for it would be a claim this run
+        is not entitled to make — which is why `derive_blocked` reports a
+        blocked state of `unknown` for those rather than "not blocked".
+        """
+        deps = depend.DependencySet()
+        blocked_field = self.config.jira_fields.get("blocked")
+
+        for node in walk.nodes.values():
+            if node.access != "ok":
+                continue
+            payload = node.payload or {}
+            if node.system == "jira":
+                fields = payload.get("fields") or {}
+                depend.from_jira_issue_links(payload, deps)
+                depend.from_jira_text(node.key, _text(fields.get("description")),
+                                      "description", deps)
+                if blocked_field:
+                    depend.from_jira_text(
+                        node.key, _text(fields.get(blocked_field)),
+                        f"field {blocked_field}", deps)
+            else:
+                depend.from_github_body(node.repo, node.key,
+                                        _text(payload.get("body")), deps)
+
+        return deps.resolve(set(walk.nodes))
 
     # --- membership -------------------------------------------------------
 
@@ -387,10 +449,102 @@ class Collector:
             self.cache.put(node.system, item_id, node.payload)
 
 
+def _text(value):
+    """Whatever a field holds, as something scannable.
+
+    Jira Cloud returns a description as an Atlassian Document Format tree;
+    the same site's REST v2 returns a string. Rather than modelling ADF, every
+    `"text"` leaf is pulled out in document order and joined with newlines —
+    which is all `edi.depend` needs, because it reads clauses and references
+    and understands no formatting. A node shape this does not recognize
+    contributes nothing rather than its `repr`.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    out = []
+
+    def walk(node):
+        if isinstance(node, str):
+            out.append(node)
+        elif isinstance(node, dict):
+            if isinstance(node.get("text"), str):
+                out.append(node["text"])
+            for child in node.get("content") or []:
+                walk(child)
+            # A hard break or a list item is a clause boundary, and the
+            # scanner splits on newlines, so the structure has to survive.
+            if node.get("type") in ("paragraph", "listItem", "heading",
+                                    "hardBreak"):
+                out.append("\n")
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(value)
+    return "".join(out)
+
+
 def _display_name(person):
     if not isinstance(person, dict):
         return None
     return person.get("displayName") or person.get("name") or person.get("login")
+
+
+def _github_type(payload):
+    """GitHub's own issue type where the repository uses them, else the shape.
+
+    `pull_request` is a type as far as classification is concerned: a release
+    that wants PRs in their own work-type bucket should be able to say so
+    without a second mechanism.
+    """
+    issue_type = payload.get("issueType") or payload.get("type")
+    if isinstance(issue_type, dict):
+        return issue_type.get("name")
+    if isinstance(issue_type, str):
+        return issue_type
+    return "pull_request" if payload.get("pull_request") else None
+
+
+def _label_names(labels):
+    """GitHub labels arrive as objects or as bare strings, depending on the
+    endpoint. Both end up as a list of names."""
+    out = []
+    for label in labels or []:
+        if isinstance(label, dict) and label.get("name"):
+            out.append(label["name"])
+        elif isinstance(label, str):
+            out.append(label)
+    return out
+
+
+def _version_names(versions):
+    """Jira fix versions, as names."""
+    return [version["name"] for version in versions or []
+            if isinstance(version, dict) and version.get("name")]
+
+
+def _milestone_due(milestone):
+    """A GitHub milestone's due date as `YYYY-MM-DD`, or None.
+
+    None means no date was set *or* no milestone was set. The two are the
+    same thing for the question this feeds: nothing to compare a release
+    milestone against.
+    """
+    if not isinstance(milestone, dict):
+        return None
+    raw = milestone.get("dueOn") or milestone.get("due_on")
+    return str(raw)[:10] if raw else None
+
+
+def _milestone_names(milestone):
+    """A GitHub milestone, as a one-element list or an empty one."""
+    if isinstance(milestone, dict) and milestone.get("title"):
+        return [milestone["title"]]
+    if isinstance(milestone, str) and milestone:
+        return [milestone]
+    return []
 
 
 def _first_login(people):

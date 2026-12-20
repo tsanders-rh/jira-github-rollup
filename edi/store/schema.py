@@ -20,11 +20,23 @@ Shape notes that are decisions rather than SQL:
 - **`collection_run` has `completeness` and `status`.** `status` is the
   transaction's own state; `completeness` is what the run managed to see. A run
   that was committed is not thereby a run that saw everything.
+
+- **`risk_finding` and `risk_observation` are separate, for the same reason as
+  the relationship pair.** A finding has an identity that outlives any one run
+  and a duration measured across runs; whether this run could still see its
+  subject is an observation, and one of its states is `unobservable`. Folding
+  them together would make a run that could not look indistinguishable from a
+  run that looked and found the problem gone, which is the difference between
+  parking a finding and resolving it.
+
+- **`dependency` keeps the raw reference even when it resolves to nothing.** A
+  "blocked by PLATFORM-900" that this collection cannot see is a dependency
+  whose target is unresolved, not an absence of a dependency.
 """
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 DDL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -105,6 +117,20 @@ CREATE TABLE IF NOT EXISTS work_item (
 );
 
 -- Append-only. One row per item per run, no exceptions and no UPDATE.
+--
+-- `status_reason`, `issue_type`, `labels` and `fix_versions` are raw, not
+-- normalized. The rollup needs to tell "closed as completed" from "closed with
+-- nothing recorded", the work-type classification is a configuration decision
+-- that must be re-appliable to history without re-collecting it, and the
+-- comparison needs the fix versions an item actually carried on a given run
+-- rather than whether it was in scope under today's config. Normalizing any of
+-- them on the way in would freeze a config choice into the record.
+--
+-- Two hashes, not one. `evidence_hash` covers the item and its surroundings
+-- and decides whether it is worth re-reading; `content_hash` covers only its
+-- own fields and is what a comparison asks. An item whose child was created
+-- has a new evidence hash and the same content hash, and reporting that as a
+-- change to the parent is noise on every parent in the release.
 CREATE TABLE IF NOT EXISTS work_item_state (
     run_id              TEXT NOT NULL REFERENCES collection_run(run_id),
     item_id             TEXT NOT NULL REFERENCES work_item(item_id),
@@ -114,6 +140,11 @@ CREATE TABLE IF NOT EXISTS work_item_state (
     url                 TEXT,
     status_name         TEXT,
     status_category     TEXT NOT NULL,
+    status_reason       TEXT,
+    issue_type          TEXT,
+    labels              TEXT,
+    fix_versions        TEXT,
+    milestone_due       TEXT,
     tracking_model      TEXT NOT NULL,
     tracking_confidence TEXT,
     assignee            TEXT,
@@ -121,6 +152,7 @@ CREATE TABLE IF NOT EXISTS work_item_state (
     estimate            REAL,
     depth               INTEGER,
     evidence_hash       TEXT NOT NULL,
+    content_hash        TEXT,
     PRIMARY KEY (run_id, item_id)
 );
 
@@ -169,30 +201,131 @@ CREATE TABLE IF NOT EXISTS release_membership (
 CREATE INDEX IF NOT EXISTS idx_membership_current
     ON release_membership (release_id, current);
 
-CREATE TABLE IF NOT EXISTS finding (
-    finding_id   TEXT NOT NULL,
-    release_id   TEXT NOT NULL,
-    category     TEXT NOT NULL,
-    severity     TEXT NOT NULL,
-    confidence   TEXT NOT NULL,
-    subject_id   TEXT,
-    title        TEXT NOT NULL,
-    detail       TEXT,
-    action       TEXT,
-    owner        TEXT,
-    state        TEXT NOT NULL,
-    first_run_id TEXT NOT NULL,
-    last_run_id  TEXT NOT NULL,
-    opened_at    TEXT NOT NULL,
-    changed_at   TEXT NOT NULL,
+-- The identity of a finding: `sha256(rule_id + subject_id + variant)`, so the
+-- same problem detected on Monday and on Friday is one row with a duration
+-- rather than two findings that look like it got worse. The variant is in the
+-- hash because one rule reports several flavours of its condition in a single
+-- run — one hit per access state, per gap reason, per contradicted child — and
+-- without it they would collapse onto each other and all but one would be lost.
+-- It is a column as well as a hash input so the row says which flavour it is
+-- without anybody having to recompute the hash to find out.
+--
+-- `rules_version` is stamped here because a finding produced under one
+-- definition of a rule is not the same claim as one produced under another.
+-- Changing a rule invalidates the findings it produced; it does not silently
+-- reinterpret them.
+--
+-- `first_run_id` and `opened_at` answer two different questions and a
+-- reopened finding is where they part company. `first_run_id` is the run that
+-- opened this finding the first time ever; `opened_at` is the start of the
+-- current spell. A problem that was fixed in March and recurred in November
+-- has not been open since March, and ranking by duration must not say so.
+CREATE TABLE IF NOT EXISTS risk_finding (
+    finding_id    TEXT NOT NULL,
+    release_id    TEXT NOT NULL,
+    rule_id       TEXT NOT NULL,
+    rules_version TEXT NOT NULL,
+    category      TEXT NOT NULL,
+    severity      TEXT NOT NULL,
+    confidence    TEXT NOT NULL,
+    subject_id    TEXT,
+    subject       TEXT,
+    subject_url   TEXT,
+    variant       TEXT,
+    title         TEXT NOT NULL,
+    detail        TEXT,
+    evidence      TEXT,
+    action        TEXT,
+    owner         TEXT,
+    state         TEXT NOT NULL,
+    first_run_id  TEXT NOT NULL,
+    last_run_id   TEXT NOT NULL,
+    opened_at     TEXT NOT NULL,
+    changed_at    TEXT NOT NULL,
+    resolved_at   TEXT,
     PRIMARY KEY (release_id, finding_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_finding_state
+    ON risk_finding (release_id, state);
+
+-- One sighting per run. `state` is the finding's state as of that run, so a
+-- run that could not read the subject records `unobservable` and the finding
+-- keeps its duration.
+CREATE TABLE IF NOT EXISTS risk_observation (
+    run_id      TEXT NOT NULL REFERENCES collection_run(run_id),
+    finding_id  TEXT NOT NULL,
+    release_id  TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    severity    TEXT NOT NULL,
+    confidence  TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    detail      TEXT,
+    PRIMARY KEY (run_id, finding_id)
+);
+
+-- `target_ref` is what the source actually said; `target_id` is what it
+-- resolved to, or NULL. A dependency on something outside the configured
+-- scope is still a dependency, and dropping it would make the blocker report
+-- quietly optimistic.
+CREATE TABLE IF NOT EXISTS dependency (
+    dependency_id TEXT PRIMARY KEY,
+    source_id     TEXT NOT NULL,
+    target_ref    TEXT NOT NULL,
+    target_id     TEXT,
+    direction     TEXT NOT NULL,
+    provenance    TEXT NOT NULL,
+    declared      INTEGER NOT NULL,
+    detail        TEXT,
+    first_seen_at TEXT NOT NULL,
+    first_run_id  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_dependency_source ON dependency (source_id);
+
+CREATE TABLE IF NOT EXISTS dependency_observation (
+    run_id        TEXT NOT NULL REFERENCES collection_run(run_id),
+    dependency_id TEXT NOT NULL REFERENCES dependency(dependency_id),
+    state         TEXT NOT NULL,
+    observed_at   TEXT NOT NULL,
+    PRIMARY KEY (run_id, dependency_id)
 );
 """
 
-#: Each entry upgrades from `version` to `version + 1`. Empty today, and the
-#: list is here rather than invented later so the first migration is a row in
-#: a table rather than an archaeology exercise.
-MIGRATIONS = {}
+#: Columns added to `work_item_state` in version 2, in the order the DDL
+#: declares them. Named once so the migration and the writer cannot disagree.
+V2_STATE_COLUMNS = ("status_reason", "issue_type", "labels", "fix_versions",
+                    "milestone_due", "content_hash")
+
+
+def _v1_to_v2(connection):
+    """Add the raw fields the rollup needs, and split `finding` in two.
+
+    `finding` in version 1 was declared and never written — nothing in the
+    package inserted a row. The migration copies anything that is there anyway
+    rather than assuming that, because a database this code did not write is
+    exactly the case a migration exists for.
+    """
+    for column in V2_STATE_COLUMNS:
+        connection.execute(f"ALTER TABLE work_item_state ADD COLUMN {column} TEXT")
+
+    present = {row[0] for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "finding" in present:
+        connection.execute(
+            "INSERT OR IGNORE INTO risk_finding ("
+            " finding_id, release_id, rule_id, rules_version, category,"
+            " severity, confidence, subject_id, title, detail, action, owner,"
+            " state, first_run_id, last_run_id, opened_at, changed_at"
+            ") SELECT finding_id, release_id, 'legacy', 'v0', category,"
+            " severity, confidence, subject_id, title, detail, action, owner,"
+            " state, first_run_id, last_run_id, opened_at, changed_at"
+            " FROM finding")
+        connection.execute("DROP TABLE finding")
+
+
+#: Each entry upgrades from `version` to `version + 1`.
+MIGRATIONS = {1: _v1_to_v2}
 
 
 class SchemaTooNew(Exception):

@@ -22,7 +22,8 @@ import os
 import re
 
 from . import model
-from .errors import ConfigError
+from . import rules as rules_mod
+from .errors import ConfigError, Problem
 
 #: Hard ceilings on the traversal ceilings. Not a judgement about the right
 #: depth — that is per release — but a guard against a typo turning a
@@ -44,18 +45,6 @@ DEFAULT_TRAVERSAL = {
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
-
-
-class Problem:
-    __slots__ = ("path", "message", "hint")
-
-    def __init__(self, path, message, hint=None):
-        self.path = path
-        self.message = message
-        self.hint = hint
-
-    def __repr__(self):  # pragma: no cover - debugging aid
-        return f"Problem({self.path!r}, {self.message!r})"
 
 
 class _Validator:
@@ -253,6 +242,56 @@ class ReleaseConfig:
         return list(self.document.get("mappings", []))
 
     @property
+    def work_types(self):
+        """How to bucket an item by the kind of work it is.
+
+        Three dimensions, tried in order: a label, then the raw issue type,
+        then the repository. Within each, the configured order decides, so an
+        item carrying two matching labels buckets under whichever the author
+        listed first rather than whichever sorts first.
+
+        There is no default. An item matching no rule is `unclassified`,
+        which is a visible bucket and not a quiet assignment to `feature`.
+        """
+        block = self.document.get("workType") or {}
+        return {
+            "labels": dict(block.get("labels") or {}),
+            "issueTypes": dict(block.get("issueTypes") or {}),
+            "repositories": dict(block.get("repositories") or {}),
+        }
+
+    @property
+    def change_detection(self):
+        """Which baseline to compare against, and what counts as material.
+
+        `None` for a materiality dimension means "the comparison's default",
+        which is not the same as an empty list — an empty list is a release
+        that has decided nothing is material and wants the count anyway.
+        """
+        block = self.document.get("changeDetection") or {}
+        materiality = block.get("materiality") or {}
+        return {
+            "baseline": block.get("baseline", "previous"),
+            "materiality": {
+                dimension: (list(materiality[dimension])
+                            if materiality.get(dimension) is not None else None)
+                for dimension in ("kinds", "roles", "commitments")
+            },
+        }
+
+    @property
+    def rules(self):
+        """The shipped rules with this release's entries laid over them.
+
+        Built on each access rather than cached, for the same reason as the
+        rest of this class: the document is the thing a person edits, and a
+        cached rule set is a second copy of it that can fall out of step.
+        Validation has already run, so this cannot raise for a config that
+        came out of `validate`.
+        """
+        return rules_mod.build(self.document.get("rules"))
+
+    @property
     def traversal(self):
         merged = dict(DEFAULT_TRAVERSAL)
         merged.update(self.document.get("traversal", {}))
@@ -265,6 +304,22 @@ class ReleaseConfig:
     @property
     def freshness_hours(self):
         return (self.document.get("reporting") or {}).get("stalenessHours", 36)
+
+    @property
+    def focus_areas(self):
+        """How many findings the focus list names. A limit, not a threshold.
+
+        Nothing is filtered out by it: every finding is still in the risk or
+        data-confidence section, and the focus block says how many were
+        ranked beside how many are listed.
+        """
+        # Imported here rather than at module scope: `edi.report` reaches
+        # back into this module, and the default belongs to the one place
+        # that implements the ranking.
+        from .report import focus as focus_mod
+
+        return (self.document.get("reporting") or {}).get(
+            "focusAreas", focus_mod.DEFAULT_LIMIT)
 
 
 # --- validation -----------------------------------------------------------
@@ -283,7 +338,11 @@ def validate(document, source_path=None):
     _validate_github(v, document)
     _validate_traversal(v, document)
     _validate_commitment(v, document)
+    _validate_work_types(v, document)
+    _validate_change_detection(v, document)
     _validate_mappings(v, document)
+    _validate_reporting(v, document)
+    _validate_rules(v, document)
 
     if v.problems:
         raise ConfigError(v.problems)
@@ -459,6 +518,82 @@ def _validate_commitment(v, document):
             v.one_of(value, f"commitment.labels.{json.dumps(label)}", model.COMMITMENTS)
 
 
+#: Reserved. An item that matched no rule and an item deliberately bucketed as
+#: unclassified would be the same cell in the report, and only one of them is
+#: a statement about the work.
+UNCLASSIFIED = "unclassified"
+
+
+def _validate_work_types(v, document):
+    block = document.get("workType")
+    if block is None:
+        return
+    if not v.typed(block, "workType", dict):
+        return
+    for dimension in ("labels", "issueTypes", "repositories"):
+        rules = block.get(dimension, {})
+        if not v.typed(rules, f"workType.{dimension}", dict):
+            continue
+        for key, value in rules.items():
+            path = f"workType.{dimension}.{json.dumps(key)}"
+            if not v.typed(value, path, str):
+                continue
+            if value == UNCLASSIFIED:
+                v.fail(
+                    path,
+                    f"must not be {json.dumps(UNCLASSIFIED)}",
+                    "that bucket means no rule matched; a rule that assigns it "
+                    "hides the difference between unclassified and unknown",
+                )
+            elif not value.strip():
+                v.fail(path, "must not be empty")
+    unknown = [key for key in block
+               if key not in ("labels", "issueTypes", "repositories")]
+    for key in sorted(unknown):
+        v.fail(f"workType.{key}", "is not a recognized dimension",
+               "labels, issueTypes and repositories are the three")
+
+
+#: The three materiality dimensions and the vocabulary each is drawn from.
+_MATERIALITY = {
+    "kinds": model.CHANGE_KINDS,
+    "roles": model.MEMBERSHIP_ROLES,
+    "commitments": model.COMMITMENTS,
+}
+
+
+def _validate_change_detection(v, document):
+    block = document.get("changeDetection")
+    if block is None:
+        return
+    if not v.typed(block, "changeDetection", dict):
+        return
+    if "baseline" in block and model.baseline_kind(block["baseline"]) is None:
+        v.fail(
+            "changeDetection.baseline",
+            f"{_describe(block['baseline'])} is not a baseline",
+            "one of " + ", ".join(model.BASELINE_NAMES)
+            + ", or <n>-days, or YYYY-MM-DD, or a run id",
+        )
+    materiality = block.get("materiality", {})
+    if not v.typed(materiality, "changeDetection.materiality", dict):
+        return
+    for dimension, allowed in _MATERIALITY.items():
+        values = materiality.get(dimension)
+        if values is None:
+            continue
+        path = f"changeDetection.materiality.{dimension}"
+        if not v.typed(values, path, list):
+            continue
+        for index, value in enumerate(values):
+            v.one_of(value, f"{path}[{index}]", allowed)
+    unknown = [key for key in materiality if key not in _MATERIALITY]
+    for key in sorted(unknown):
+        v.fail(f"changeDetection.materiality.{key}",
+               "is not a recognized dimension",
+               "kinds, roles and commitments are the three")
+
+
 def _validate_mappings(v, document):
     mappings = document.get("mappings", [])
     if not v.typed(mappings, "mappings", list):
@@ -486,6 +621,52 @@ def _validate_mappings(v, document):
                 "Jira link, and it is only acceptable because a named person "
                 "asserted it",
             )
+
+
+#: `(field, the smallest value that means anything)`. Both are read at report
+#: time, long after this validation, and a string where a number belongs would
+#: otherwise surface as a comparison failure in the middle of a render.
+_REPORTING_NUMBERS = (("stalenessHours", 1), ("focusAreas", 0))
+
+
+def _validate_reporting(v, document):
+    block = document.get("reporting")
+    if block is None:
+        return
+    if not v.typed(block, "reporting", dict):
+        return
+    for field, minimum in _REPORTING_NUMBERS:
+        if field not in block:
+            continue
+        if not v.typed(block[field], f"reporting.{field}", int):
+            continue
+        if block[field] < minimum:
+            v.fail(f"reporting.{field}",
+                   f"must be {minimum} or more, got {block[field]}",
+                   "zero focus areas is a legitimate choice — the section "
+                   "still states how many findings were ranked"
+                   if field == "focusAreas" else None)
+
+
+def _validate_rules(v, document):
+    """Build the effective rule set here, so a bad rule fails at load.
+
+    A rule that only breaks when the report is generated is a rule that
+    breaks after the collection has already run, which is the expensive half.
+    The rule catalog reports the same `Problem` shape, so its failures land in
+    the same list and the author sees every problem in the file at once.
+    """
+    entries = document.get("rules")
+    if entries is None:
+        return
+    if not v.typed(entries, "rules", list,
+                   "each entry overrides a shipped rule with the same id, or "
+                   "defines a new one"):
+        return
+    try:
+        rules_mod.build(entries)
+    except ConfigError as exc:
+        v.problems.extend(exc.problems)
 
 
 def load(path):

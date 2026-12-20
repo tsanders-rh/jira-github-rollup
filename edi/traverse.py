@@ -33,7 +33,24 @@ JIRA_FIELDS = (
     "summary", "status", "issuetype", "parent", "assignee", "priority",
     "fixVersions", "labels", "created", "updated", "resolutiondate",
     "issuelinks", "subtasks",
+    # Read for one reason: `edi.depend` scans it for a blocking clause. It is
+    # not stored, not hashed by `evidence._content_digest`, and not shown —
+    # only the clause a dependency was read out of reaches the report. A
+    # description is untrusted text that gets matched against two regexes.
+    "description",
 )
+
+
+def jira_fields(config):
+    """The field list for one release, including its configured custom fields.
+
+    A site's estimate field and its "blocked reason" field are both custom
+    ids that differ per Jira instance, so they come from `jira.fields` in the
+    config rather than from a constant here.
+    """
+    extra = [value for value in sorted(set(config.jira_fields.values()))
+             if value and value not in JIRA_FIELDS]
+    return list(JIRA_FIELDS) + extra
 
 
 class Node:
@@ -118,6 +135,7 @@ class Traverser:
         self.jira = jira
         self.github = github
         self.policy = config.traversal
+        self.fields = jira_fields(config)
 
     # --- entry point ------------------------------------------------------
 
@@ -144,7 +162,7 @@ class Traverser:
                      "no Jira client is configured", seed_id)
             return []
 
-        result = self.jira.search(seed["jql"], fields=list(JIRA_FIELDS))
+        result = self.jira.search(seed["jql"], fields=self.fields)
         walk.requests["jira"] = self.jira.requests_used
         if not result.ok:
             walk.gap(f"seed:{seed_id}", _jira_gap_reason(result),
@@ -240,7 +258,7 @@ class Traverser:
         """Children by parent link, read with one JQL rather than N reads."""
         result = self.jira.search(
             f'parent = "{node.key}" ORDER BY key',
-            fields=list(JIRA_FIELDS),
+            fields=self.fields,
         )
         walk.requests["jira"] = self.jira.requests_used
         if not result.ok:

@@ -116,13 +116,19 @@ class GithubSource:
     is not optional and the gap list is the durable record of the difference.
     """
 
+    #: `body` is read for one reason: `edi.depend` scans it for a blocking
+    #: clause. It is not stored on `work_item_state`, not part of either hash,
+    #: and never printed — only the clause a dependency was read out of
+    #: reaches the report. The body is untrusted text matched against two
+    #: regexes, nothing more.
     ISSUE_FIELDS = (
         "number", "title", "state", "stateReason", "url", "labels",
         "assignees", "milestone", "createdAt", "updatedAt", "closedAt",
+        "body",
     )
     PR_FIELDS = (
         "number", "title", "state", "url", "isDraft", "mergedAt", "closedAt",
-        "createdAt", "author", "baseRefName", "headRefName",
+        "createdAt", "author", "baseRefName", "headRefName", "body",
     )
 
     def __init__(self, config, gh=None):
