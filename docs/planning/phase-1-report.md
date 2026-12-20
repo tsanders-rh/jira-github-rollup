@@ -290,30 +290,39 @@ What that leaves unverified, stated plainly rather than implied:
 
 ## 8. Known limitations
 
-1. **No pull requests or CI.** EDI collects issues and sub-issues. `merged-upstream-work`
+1. **The Jira client speaks Cloud only.** Every path is `/rest/api/3/…` and search uses
+   Cloud's token-paginated `/rest/api/3/search/jql`. A Data Center or Server site serves
+   `/rest/api/2/` with `startAt` pagination, so a run against one collects nothing and
+   exits `3` — correct behaviour about a system it cannot read, but not a live test.
+   Adding the dialect is contained: the path prefix, the pagination form, and fake
+   transport coverage for both. Nothing downstream is affected, because `collect._text`
+   already reads a plain-string description as well as a Cloud ADF tree. Documented in
+   `docs/edi-operations.md` §2, and a prerequisite to the calibration run in §10 if the
+   target site turns out to be Data Center.
+2. **No pull requests or CI.** EDI collects issues and sub-issues. `merged-upstream-work`
    is therefore permanently `unobservable` in this build, and says so by name rather than
    reporting zero merged PRs. Execution evidence is issue-level only.
-2. **`acknowledged` is unreachable.** There is no `edi acknowledge` verb. The state exists
+3. **`acknowledged` is unreachable.** There is no `edi acknowledge` verb. The state exists
    so that when one is added, the next morning's collection cannot silently revert a
    finding somebody has accepted.
-3. **No transition history.** Everything is derived from snapshots taken at collection
+4. **No transition history.** Everything is derived from snapshots taken at collection
    time, so "in progress for 11 days" means "unchanged across collections", not "entered
    that status 11 days ago". Time-in-status and cycle time need Phase 2's backfill.
-4. **No forecasting, by design.** No velocity, no burn-down, no projected dates, no
+5. **No forecasting, by design.** No velocity, no burn-down, no projected dates, no
    partial credit.
-5. **Estimate-based progress is unavailable**, not zero, and will stay that way until a
+6. **Estimate-based progress is unavailable**, not zero, and will stay that way until a
    release is found where estimates are populated enough to be worth reporting.
-6. **One release per database, one baseline per report.** No portfolio view across
+7. **One release per database, one baseline per report.** No portfolio view across
    releases and no multi-baseline comparison.
-7. **Dependency chains are one hop.** Transitive blockage and cross-team attribution are
+8. **Dependency chains are one hop.** Transitive blockage and cross-team attribution are
    Phase 2.
-8. **The word budget is a module constant**, not per-release configuration. It has not
+9. **The word budget is a module constant**, not per-release configuration. It has not
    needed to be configurable yet, and a second knob nobody turns is a knob that drifts.
-9. **A finding about an item removed from the release never resolves.** It parks at
+10. **A finding about an item removed from the release never resolves.** It parks at
    `unobservable` indefinitely, pinned to the lowest focus band. That is correct — scope
    removal is not completion — but such findings accumulate, and there is currently no way
    to retire one.
-10. **No scheduling installed.** `docs/edi-operations.md` documents how; nothing is
+11. **No scheduling installed.** `docs/edi-operations.md` documents how; nothing is
     running.
 
 ---

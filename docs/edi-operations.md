@@ -1,11 +1,13 @@
 # Running EDI locally
 
-**Status:** Phase 0. Everything here runs on one Mac, writes to that Mac, and sends
+**Status:** Phase 1. Everything here runs on one Mac, writes to that Mac, and sends
 nothing anywhere.
 
-EDI collects a release graph from Jira and GitHub and reports what the data establishes.
-It makes no risk assertions and no forecasts in this phase, and it never writes to Jira
-or GitHub by any path.
+EDI collects a release graph from Jira and GitHub, reports what the data establishes, and
+evaluates a set of declarative rules against it. It never writes to Jira or GitHub by any
+path, and it makes no forecast: no velocity, no burn-down, no projected date, no partial
+credit. A rule that could not be evaluated is reported by name, because a rule that
+quietly produced nothing reads exactly like a rule that passed.
 
 There is nothing to install. Python 3.9+ and the standard library; `gh` is used for
 GitHub and is already authenticated.
@@ -67,6 +69,27 @@ export JIRA_API_TOKEN=...
 ```bash
 chmod 600 ~/.jira-github-rollup/jira-token
 ```
+
+Set `JIRA_EMAIL` only for Jira Cloud. The client sends Basic auth when an email is
+present and `Bearer` when it is not, which is the form a Data Center personal access
+token needs; an email left over in the environment turns a working PAT into a 401.
+
+> **This build speaks Jira Cloud only.** Every path is `/rest/api/3/…` and search uses
+> Cloud's token-paginated `/rest/api/3/search/jql`. A Jira Data Center or Server site
+> serves `/rest/api/2/` with `startAt` pagination and returns 404 for all of it, so a run
+> against one records a gap per seed, collects nothing, and exits `3`. Check before
+> configuring a site:
+>
+> ```bash
+> for v in 2 3; do
+>   curl -s -o /dev/null -w "v$v=%{http_code}\n" "$JIRA_BASE_URL/rest/api/$v/serverInfo"
+> done
+> ```
+>
+> `v3=200` is Cloud and works. `v2=200 v3=404` is Data Center and needs a dialect added
+> to `edi/sources/jira.py` first — the path prefix and the pagination form. Nothing
+> downstream is affected: `collect._text` already reads a plain-string description as
+> well as a Cloud ADF tree.
 
 **A read-only credential and a credential used read-only are different things.** EDI
 enforces read-only in its own code — the Jira client refuses any verb but `GET`, and every
