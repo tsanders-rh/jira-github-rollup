@@ -17,6 +17,16 @@ Every key, org and name below is invented. Do not edit by hand; regenerate.
 - Requests used: jira 26, github 6
 - Truncated by a ceiling: no
 
+## Where to look first
+
+5 of 11 open finding(s) listed, ranked by severity and how long each has been open: 2 need a decision, 3 are work a team already owns. 0 of them could not be re-checked by this run and rank on severity alone. 0 acknowledged finding(s) are not listed. This is an ordering of individual findings and nothing else: no number here stands for the release, and nothing is added up across it.
+
+1. [task] 1 collection gap(s): forbidden (no single subject) — high severity, open less than 7 days (1d), open. Why it matters: The walk could not complete at: jira:RHOAIENG-1260. Everything below these points is unobserved, not empty. Confirm the collection credential's read scope. Next step: Act on the reason named in the detail — a ceiling is a configuration choice, a refusal is an access problem, and a 429 is a scheduling one. Owner: release-lead@example.com.
+2. [decision] RHOAIENG-1240 is waiting on 1 unfinished item(s) (RHOAIENG-1240) — high severity, open less than 7 days (1d), open. Why it matters: declared blocked by a Jira link type. Waiting on: PLATFORM-900. Next step: Confirm the blockage is still real, then either sequence the work behind it or record that it is not a dependency. A blocker nobody has looked at since it was written is the most common false one. Owner: release-lead@example.com.
+3. [decision] 3 committed item(s) have no owner (no single subject) — medium severity, open less than 7 days (1d), open. Why it matters: No assignee and no configured owner: RHOAIENG-1234, RHOAIENG-1240, RHOAIENG-1250. Next step: Assign an owner in Jira, or map the item in the config's ownership block. Owner: release-lead@example.com.
+4. [task] RHOAIENG-1270 has no upstream mapping and no observable execution (RHOAIENG-1270) — medium severity, open less than 7 days (1d), open. Why it matters: No human-created Jira→GitHub link was found and no child in either system has moved, so there is nothing to point at and nothing to measure. This is not a claim that the work has not started — only that this collection cannot see it. Next step: Add the upstream link in Jira, or confirm the work is tracked somewhere this collection does not reach. Owner: release-lead@example.com.
+5. [task] RHOAIENG-1240 has not changed in 14 days and is in progress (RHOAIENG-1240) — medium severity, open less than 7 days (0d), open. Why it matters: Its own fields are identical to the collection of 2026-12-18. That is a statement about the record, not about the work: an item can move without anyone updating it. Next step: Ask the owner whether the item is moving. If it is, the record needs updating; if it is not, it needs a decision. Owner: release-lead@example.com.
+
 ## 1. Observable progress
 
 Direct release scope only. Contributing work reached by the walk is counted separately and is not in this table.
@@ -28,12 +38,65 @@ Direct release scope only. Contributing work reached by the walk is counted sepa
 - Direct scope: 5
 - Contributing work: 9
 - Reached but not current release scope: 0
-- Done, of what was observable: 1/5 (20.0%)
+- Done, of what was observable: 1/5 (20%, count-based)
 - Could not be read: 0 (counted as unknown, not as not-started)
+
+### Completion, in full
+
+Six states, kept apart. Closing an item as not planned is scope leaving the release, not work finishing, and an item closed with no reason recorded is not evidence that it was delivered.
+
+| Completed | Closed as not planned | Closed, no reason recorded | Open | Reopened | Could not be established |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 0 | 4 | 0 | 0 |
+
+- Direct scope: 1/5 (20%, count-based) completed
+- Everything observed, including contributing work: 3/14 (21%, count-based) completed
+- Estimate-based progress: **unavailable** — estimate-based progress is not computed. Story points are a planning figure, not observed effort, and summing them into a percentage would award partial credit this build does not have evidence for.
+
+### What changed
+
+Baseline `run-20261218T090000Z-sample` (previous), collected 2026-12-18T09:00:00Z, partial.
+
+5 change(s) since the baseline, 4 material: added 1, status-changed 3, content-changed 1
+
+| Change | Item | What moved | Material |
+| --- | --- | --- | --- |
+| added | RHOAIENG-1243 — Admin override | → open | yes |
+| status-changed | RHOAIENG-1234 — Request routing and retries | To Do → In Progress | yes |
+| status-changed | RHOAIENG-1242 — Budget exceeded response | In Progress → Done | yes |
+| status-changed | RHOAIENG-1250 — Operator upgrade path | In Progress → Done | yes |
+| content-changed | RHOAIENG-1252 — Rollback runbook | Rollback doc → Rollback runbook | no |
+
+Not assessed — seen at the baseline, not observed by this run, and not reported as removed: RHOAIENG-1280.
+
+The baseline run run-20261218T090000Z-sample was partial. A difference against it may be something that run could not read rather than something that moved.
+
+This run is partial, so no scope was retired. The 1 item seen at the baseline and not seen here is listed as not assessed, not as removed.
+
+### By work type
+
+No work-type rules are configured, so every item is `unclassified` (5). Add `workType.labels`, `workType.issueTypes` or `workType.repositories` to the release config to split them.
+
+### The hierarchy
+
+- **PLATFORM-900** — Shared identity broker rollout (0/2 completed, open)
+  - **PLATFORM-901** — Broker client library (0/1 completed, open)
+- **RHOAIENG-1234** — Request routing and retries (1/3 completed, open)
+  - **example-org/gateway#412** — Request routing and retries (1/2 completed, open)
+    - **example-org/gateway#418** — Retry budget per upstream (1/1 completed, completed)
+- **RHOAIENG-1240** — Token budget enforcement (0/4 completed, open)
+  - **RHOAIENG-1241** — Per-tenant counters (0/1 completed, open)
+  - **RHOAIENG-1242** — Budget exceeded response (0/1 completed, no-reason-recorded)
+  - **RHOAIENG-1243** — Admin override (0/1 completed, open)
+- **RHOAIENG-1250** — Operator upgrade path (2/3 completed, completed)
+  - **RHOAIENG-1251** — Upgrade e2e (1/1 completed, completed)
+  - **RHOAIENG-1252** — Rollback runbook (0/1 completed, open)
+- **RHOAIENG-1260** — Multi-tenant quota accounting (0/1 completed, open)
+- **RHOAIENG-1270** — Audit log export (0/1 completed, open)
 
 ### Commitment
 
-- committed: 3
+- committed: 4
 - deferred: 0
 - out-of-scope: 0
 - stretch: 2
@@ -59,26 +122,54 @@ An epic without a GitHub link is not deficient when its implementation is visibl
 
 ## 2. Delivery risk
 
-Delivery risk was not assessed. This build reports what the data establishes and what it does not; it makes no risk assertions.
+5 delivery-risk finding(s), from 10 rule(s) that could be evaluated. 2 could not be: the data they need was not collected. 0 need more collection history. 0 are switched off. A rule that could not run is not a rule that passed.
+
+| Category | Severity | Confidence | Open | Subject | Finding | Action | Owner |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| blocker | high | high | 1d | [RHOAIENG-1240](https://example.atlassian.net/browse/RHOAIENG-1240) | RHOAIENG-1240 is waiting on 1 unfinished item(s) | Confirm the blockage is still real, then either sequence the work behind it or record that it is not a dependency. A blocker nobody has looked at since it was written is the most common false one. | release-lead@example.com |
+| potential-risk | medium | medium | 0d | [RHOAIENG-1240](https://example.atlassian.net/browse/RHOAIENG-1240) | RHOAIENG-1240 has not changed in 14 days and is in progress | Ask the owner whether the item is moving. If it is, the record needs updating; if it is not, it needs a decision. | release-lead@example.com |
+| potential-risk | medium | medium | 0d | [RHOAIENG-1260](https://example.atlassian.net/browse/RHOAIENG-1260) | RHOAIENG-1260 has not changed in 14 days and is todo | Ask the owner whether the item is moving. If it is, the record needs updating; if it is not, it needs a decision. | release-lead@example.com |
+| potential-risk | medium | medium | 0d | [RHOAIENG-1270](https://example.atlassian.net/browse/RHOAIENG-1270) | RHOAIENG-1270 has not changed in 14 days and is todo | Ask the owner whether the item is moving. If it is, the record needs updating; if it is not, it needs a decision. | release-lead@example.com |
+| blocker | low | low | 1d | [RHOAIENG-1260](https://example.atlassian.net/browse/RHOAIENG-1260) | RHOAIENG-1260 may be blocked by 1 item(s) this run could not read | Confirm the blockage is still real, then either sequence the work behind it or record that it is not a dependency. A blocker nobody has looked at since it was written is the most common false one. | release-lead@example.com |
+
+### What is blocked
+
+2 dependency claim(s) observed: 1 declared blocked via a link type, 1 mentioned as blocked in prose. 1 item(s) in direct scope are waiting on something unfinished and 1 on something this run could not read. 1 reference(s) point outside what was collected and are kept, not dropped. A prose mention is not a declared dependency and is never counted as one.
+
+- RHOAIENG-1240 is declared blocked by PLATFORM-900 (Shared identity broker rollout) — live, target status in_progress, high confidence from jira-issue-link. Jira issue link: is blocked by
+- RHOAIENG-1260 is mentioned as blocked by jira:PLATFORM-999 (unresolved — not collected by this run) — unknown, target status unknown, low confidence from jira-text. description: Blocked on PLATFORM-999 until the broker exposes a quota API.
+
+### How long these have been open
+
+11 finding(s) tracked across runs: 11 open, 0 acknowledged, 0 reopened, 0 resolved this run, and 0 this run could not re-check. A finding this run could not look for is unobservable, never resolved.
+
+Every finding on the books was re-checked by this run.
+
+### Rules that produced no answer
+
+- upstream-milestone-after-release: unobservable — the release has no milestone named 'code-freeze' with a date. A milestone whose date is not yet known is reported as unknown, and nothing is compared against it.
+- merged-upstream-work: unobservable — pull requests are not collected by this build, so no count of merged work exists. A zero here would be an artefact of the collector, not an observation about the release.
+
+Rule set version: `sha256:93a739a1c5c30eb7203c18e56cf43635`.
 
 ## 3. Data confidence
 
 - Collection completeness: partial
 - Freshness: fresh — 0.0h old, threshold 36h
-- Estimate coverage: 2/5 (40.0%) — a planning-confidence measure, not a schedule signal
-- Relationships observed present/absent/unobservable: 8/0/0
+- Estimate coverage: 2/5 (40%, count-based) — a planning-confidence measure, not a schedule signal
+- Relationships observed present/absent/unobservable: 9/0/0
 
 ### Gaps by reason
 
 - forbidden: 1
 
-### Findings
+### Planning gaps and data quality
 
-| Category | Severity | Confidence | Subject | Finding | Action | Owner |
-| --- | --- | --- | --- | --- | --- | --- |
-| data-quality | high | high | — | 1 collection gap(s): forbidden | Confirm the collection credential's read scope. | release-lead@example.com |
-| data-quality | medium | high | [RHOAIENG-1250](https://example.atlassian.net/browse/RHOAIENG-1250) | RHOAIENG-1250 is done while RHOAIENG-1252 is not | Reconcile the status of RHOAIENG-1250 and RHOAIENG-1252 in Jira. | release-lead@example.com |
-| planning-gap | medium | high | — | 3 committed item(s) have no owner | Assign an owner in Jira, or map the item in the config's ownership block. | release-lead@example.com |
-| planning-gap | medium | high | [RHOAIENG-1270](https://example.atlassian.net/browse/RHOAIENG-1270) | RHOAIENG-1270 has no upstream mapping and no observable execution | Add the upstream link to RHOAIENG-1270 in Jira, or confirm the work is tracked somewhere this collection does not reach. | release-lead@example.com |
-| data-quality | low | high | — | 1 item(s) have an undetermined tracking model | Check whether the upstream repository is in the configured allow-list and whether the collection credential can read it. | release-lead@example.com |
-| planning-gap | low | high | — | 3 of 5 readable items carry no estimate | Estimate the items if the planning question matters; otherwise record that this release is tracked by count. | release-lead@example.com |
+| Category | Severity | Confidence | Open | Subject | Finding | Action | Owner |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| data-quality | high | high | 1d | — | 1 collection gap(s): forbidden | Act on the reason named in the detail — a ceiling is a configuration choice, a refusal is an access problem, and a 429 is a scheduling one. | release-lead@example.com |
+| data-quality | medium | high | 0d | [RHOAIENG-1250](https://example.atlassian.net/browse/RHOAIENG-1250) | RHOAIENG-1250 is done while RHOAIENG-1252 is not | Reconcile the two statuses in Jira. | release-lead@example.com |
+| planning-gap | medium | high | 1d | — | 3 committed item(s) have no owner | Assign an owner in Jira, or map the item in the config's ownership block. | release-lead@example.com |
+| planning-gap | medium | medium | 1d | [RHOAIENG-1270](https://example.atlassian.net/browse/RHOAIENG-1270) | RHOAIENG-1270 has no upstream mapping and no observable execution | Add the upstream link in Jira, or confirm the work is tracked somewhere this collection does not reach. | release-lead@example.com |
+| data-quality | low | medium | 1d | — | 1 item(s) have an undetermined tracking model | Check whether the upstream repository is in the configured allow-list and whether the collection credential can read it. | release-lead@example.com |
+| planning-gap | low | high | 1d | — | 3 of 5 readable items carry no estimate | Estimate the items if the planning question matters; otherwise record that this release is tracked by count. | release-lead@example.com |
