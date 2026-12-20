@@ -1,0 +1,195 @@
+[
+  {
+    "id": "upstream-milestone-after-release",
+    "description": "An upstream repository's own milestone is dated after the release milestone the work feeds. Two recorded plans disagree; neither date is this build's.",
+    "category": "potential-risk",
+    "severity": "high",
+    "confidenceBasis": "direct-observation",
+    "owner": "releaseOwner",
+    "action": "Reconcile the two dates with the upstream repository, or record that the upstream milestone is not the one this work lands in.",
+    "attention": "decision",
+    "predicate": {
+      "name": "upstream-milestone-after-release",
+      "params": {"milestone": "code-freeze"}
+    }
+  },
+  {
+    "id": "committed-scope-changed",
+    "description": "Committed scope entered or left the release since the baseline. Scope leaving is never reported as work finishing.",
+    "category": "potential-risk",
+    "severity": "medium",
+    "confidenceBasis": "direct-observation",
+    "owner": "releaseOwner",
+    "action": "Confirm the change was a decision. If scope left, confirm where the work went and whether anything depended on it.",
+    "attention": "decision",
+    "predicate": {
+      "name": "scope-changed-since-baseline",
+      "params": {
+        "kinds": ["added", "removed"],
+        "commitments": ["committed"]
+      }
+    }
+  },
+  {
+    "id": "blocked-work-item",
+    "description": "An item in direct scope is waiting on work that is not finished. A blockage declared with a link type and one mentioned in prose are reported with different severity and different confidence.",
+    "category": "blocker",
+    "severity": "medium",
+    "confidenceBasis": "partial-observation",
+    "owner": "releaseOwner",
+    "action": "Confirm the blockage is still real, then either sequence the work behind it or record that it is not a dependency. A blocker nobody has looked at since it was written is the most common false one.",
+    "attention": "decision",
+    "predicate": {
+      "name": "blocked-work-item",
+      "params": {
+        "severityByVariant": {
+          "jira-issue-link": "high",
+          "github-body-reference": "medium",
+          "jira-text": "low"
+        },
+        "confidenceByVariant": {
+          "jira-issue-link": "direct-observation",
+          "github-body-reference": "partial-observation",
+          "jira-text": "partial-observation"
+        }
+      }
+    }
+  },
+  {
+    "id": "stale-open-item",
+    "description": "An open item whose own fields have not changed across the window. A statement about the record, not about the work.",
+    "category": "potential-risk",
+    "severity": "medium",
+    "confidenceBasis": "observed-absence",
+    "owner": "releaseOwner",
+    "action": "Ask the owner whether the item is moving. If it is, the record needs updating; if it is not, it needs a decision.",
+    "attention": "task",
+    "predicate": {
+      "name": "stale-open-item",
+      "params": {
+        "days": 14,
+        "minimumCollections": 2,
+        "roles": ["direct"],
+        "commitments": ["committed", "stretch"]
+      }
+    }
+  },
+  {
+    "id": "merged-upstream-work",
+    "description": "Merged upstream work as an execution signal. Pull requests are not collected by this build, so this rule reports unobservable on every run rather than letting a zero pass for an observation.",
+    "category": "potential-risk",
+    "severity": "info",
+    "confidenceBasis": "partial-observation",
+    "owner": "releaseOwner",
+    "action": "Read the upstream repositories directly if the question matters before pull-request collection exists.",
+    "attention": "task",
+    "predicate": {"name": "merged-pull-requests"}
+  },
+  {
+    "id": "committed-without-observable-execution",
+    "description": "No upstream link and nothing moving in either system. An epic tracked in Jira is not deficient and does not appear here.",
+    "category": "planning-gap",
+    "severity": "medium",
+    "confidenceBasis": "observed-absence",
+    "owner": "releaseOwner",
+    "action": "Add the upstream link in Jira, or confirm the work is tracked somewhere this collection does not reach.",
+    "attention": "task",
+    "predicate": {
+      "name": "committed-without-observable-execution",
+      "params": {"roles": ["direct"]}
+    }
+  },
+  {
+    "id": "committed-item-unassigned",
+    "description": "Committed scope with no assignee and no configured owner.",
+    "category": "planning-gap",
+    "severity": "medium",
+    "confidenceBasis": "direct-observation",
+    "owner": "releaseOwner",
+    "action": "Assign an owner in Jira, or map the item in the config's ownership block.",
+    "attention": "decision",
+    "predicate": {
+      "name": "work-item-unassigned",
+      "params": {"roles": ["direct"], "commitments": ["committed"]}
+    }
+  },
+  {
+    "id": "committed-item-without-estimate",
+    "description": "Estimation coverage over direct scope. A planning-confidence measure and nothing else: it implies nothing about effort remaining or about any date.",
+    "category": "planning-gap",
+    "severity": "low",
+    "confidenceBasis": "direct-observation",
+    "owner": "releaseOwner",
+    "action": "Estimate the items if the planning question matters; otherwise record that this release is tracked by count.",
+    "attention": "task",
+    "predicate": {
+      "name": "item-without-estimate",
+      "params": {"roles": ["direct"]}
+    }
+  },
+  {
+    "id": "contradictory-status",
+    "description": "A parent in the done category over a child that is not. Which of the two is stale is not something this build knows.",
+    "category": "data-quality",
+    "severity": "medium",
+    "confidenceBasis": "direct-observation",
+    "owner": "releaseOwner",
+    "action": "Reconcile the two statuses in Jira.",
+    "attention": "task",
+    "predicate": {"name": "contradictory-status"}
+  },
+  {
+    "id": "unreadable-items",
+    "description": "Items the collection could not read, grouped by why. Counted as unknown, never as absent or unstarted.",
+    "category": "data-quality",
+    "severity": "medium",
+    "confidenceBasis": "direct-observation",
+    "owner": "releaseOwner",
+    "action": "Resolve the access problem named in the detail, then re-run. Until then the counts above are incomplete.",
+    "attention": "task",
+    "predicate": {
+      "name": "unreadable-items",
+      "params": {
+        "severityByVariant": {
+          "forbidden": "high",
+          "error": "high",
+          "not-configured": "low"
+        }
+      }
+    }
+  },
+  {
+    "id": "collection-gaps",
+    "description": "Points at which the walk stopped. Everything below one is unobserved, not empty.",
+    "category": "data-quality",
+    "severity": "medium",
+    "confidenceBasis": "direct-observation",
+    "owner": "releaseOwner",
+    "action": "Act on the reason named in the detail — a ceiling is a configuration choice, a refusal is an access problem, and a 429 is a scheduling one.",
+    "attention": "task",
+    "predicate": {
+      "name": "collection-gaps",
+      "params": {
+        "severityByVariant": {
+          "forbidden": "high",
+          "transport-error": "high",
+          "not-configured": "low"
+        }
+      }
+    }
+  },
+  {
+    "id": "undetermined-tracking-model",
+    "description": "Neither system showed enough to say where execution is tracked. Counted as unknown, not as unstarted.",
+    "category": "data-quality",
+    "severity": "low",
+    "confidenceBasis": "observed-absence",
+    "owner": "releaseOwner",
+    "action": "Check whether the upstream repository is in the configured allow-list and whether the collection credential can read it.",
+    "attention": "task",
+    "predicate": {
+      "name": "undetermined-tracking-model",
+      "params": {"roles": ["direct"]}
+    }
+  }
+]
